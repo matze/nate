@@ -8,9 +8,9 @@ Clicks are timed by the audio clock and play directly through ALSA.
 
 In the screenshot:
 
-- Bar 4 is playing (green), with its current beat circled. Bar 5, outlined in
-  teal, plays next.
-- Bars 7 and 8 are selected (gold); the toolbar edits them.
+- Bar 4 is playing, outlined in gold, with its current beat circled. Bar 5,
+  outlined in green, plays next.
+- Bars 7 and 8 are selected (lighter fill); the toolbar edits them.
 - The pointer is on bar 2's tempo, which shows the up/down arrows and explains
   them in the hint line above the shortcuts.
 - The dots under each bar are its accents: gold strong, grey normal, hollow

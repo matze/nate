@@ -549,15 +549,6 @@ impl NateApp {
     /// Shows the bars and returns what the pointer is over.
     fn bar_strip(&mut self, ui: &mut egui::Ui, position: &Position) -> Option<Hover> {
         let (lo, hi) = self.range();
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Bars").strong().color(TEXT));
-            ui.label(
-                egui::RichText::new(format!("{} bars, looping", self.project.bars.len()))
-                    .color(TEXT_WEAK),
-            );
-        });
-        ui.add_space(4.0);
-
         let playing_bar = position.bar;
         let next_bar = playing_bar.and_then(|bar| {
             if position.repeat < position.repeats {
@@ -1173,17 +1164,11 @@ fn bar_cell(
     }
 
     if ui.is_rect_visible(rect) {
-        let fill = if playing {
-            EMERALD
-        } else if selected {
-            SURFACE_HOVER
-        } else {
-            SURFACE
-        };
-        let stroke = if selected {
+        let fill = if selected { SURFACE_HOVER } else { SURFACE };
+        let stroke = if playing {
             egui::Stroke::new(2.0, GOLD)
         } else if next {
-            egui::Stroke::new(2.0, TEAL)
+            egui::Stroke::new(2.0, EMERALD)
         } else {
             egui::Stroke::new(1.0, BORDER)
         };
