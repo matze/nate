@@ -89,7 +89,6 @@ struct PrevBar {
 pub struct Renderer {
     pub sample_rate: u32,
     project: Arc<Project>,
-    pending: Option<Arc<Project>>,
     frame: u64,
     playing: bool,
     bar_idx: usize,
@@ -110,7 +109,6 @@ impl Renderer {
         let mut renderer = Self {
             sample_rate,
             project,
-            pending: None,
             frame: 0,
             playing: false,
             bar_idx: 0,
@@ -134,12 +132,61 @@ impl Renderer {
     }
 
     pub fn set_project(&mut self, project: Arc<Project>) {
+        let old_beat_len = self.beat_len;
+        let old_div = self.project.subdivision.divisions();
+        self.project = project;
         if self.playing {
-            self.pending = Some(project);
+            self.apply_live(old_beat_len, old_div);
         } else {
-            self.project = project;
             self.load_bar();
         }
+    }
+
+    /// Applies a project edit without waiting for the next bar line. The grid
+    /// is re-anchored on the last click that played in the old grid, so the
+    /// remaining time in the current beat follows the new tempo.
+    fn apply_live(&mut self, old_beat_len: f64, old_div: u32) {
+        self.bar_idx = self.bar_idx.min(self.project.bars.len() - 1);
+        self.beat_len = self.sample_rate as f64 * 60.0 / self.bar().bpm;
+        let beats = self.beats();
+        let div = self.project.subdivision.divisions();
+        let next_index = self.beat_idx as u64 * old_div as u64 + self.sub_idx as u64;
+
+        if next_index == 0 {
+            // No beat has played in this bar yet.
+            self.next_event = self.bar_start;
+            return;
+        }
+
+        let last = next_index - 1;
+        let last_beat = last as f64 / old_div as f64;
+        let last_time = self.bar_start + (last_beat * old_beat_len).round() as u64;
+
+        if last_beat >= beats as f64 {
+            // The new meter ends this bar before the current position, so the
+            // next bar starts now.
+            self.bar_start = self.frame;
+            self.beat_idx = 0;
+            self.sub_idx = 0;
+            self.next_event = self.frame;
+            return;
+        }
+
+        self.bar_start = last_time.saturating_sub((last_beat * self.beat_len).round() as u64);
+        let next = (last_beat * div as f64).floor() as u64 + 1;
+        if next >= beats as u64 * div as u64 {
+            // The bar line is the next event; the render loop ends the bar
+            // there and fires the next downbeat.
+            self.beat_idx = beats;
+            self.sub_idx = 0;
+            self.next_event = self.bar_start + (beats as f64 * self.beat_len).round() as u64;
+        } else {
+            self.beat_idx = (next / div as u64) as u32;
+            self.sub_idx = (next % div as u64) as u32;
+            self.next_event =
+                self.bar_start + ((next as f64 / div as f64) * self.beat_len).round() as u64;
+        }
+        self.next_event = self.next_event.max(self.frame);
     }
 
     pub fn play(&mut self) {
@@ -158,10 +205,6 @@ impl Renderer {
 
     pub fn stop(&mut self) {
         self.playing = false;
-        if let Some(project) = self.pending.take() {
-            self.project = project;
-            self.load_bar();
-        }
     }
 
     fn bar(&self) -> &crate::model::Bar {
@@ -224,9 +267,6 @@ impl Renderer {
         self.bar_start += bar_len;
         self.beat_idx = 0;
         self.sub_idx = 0;
-        if let Some(project) = self.pending.take() {
-            self.project = project;
-        }
         self.bar_idx = (self.bar_idx + 1) % self.project.bars.len();
         self.load_bar();
     }
@@ -236,6 +276,10 @@ impl Renderer {
     pub fn render(&mut self, out: &mut [f32]) {
         for sample in out.iter_mut() {
             while self.playing && self.frame >= self.next_event {
+                if self.beat_idx >= self.beats() {
+                    self.end_bar();
+                    continue;
+                }
                 if let Some(class) = self.class_for_event() {
                     self.active.push(ActiveClick {
                         class,
@@ -401,17 +445,64 @@ mod tests {
     }
 
     #[test]
-    fn project_updates_apply_at_the_next_bar_line() {
+    fn tempo_change_applies_to_the_current_beat() {
         let mut r = Renderer::new(SR, project(vec![Bar::new(Meter::new(4, 4), 120.0)]));
         r.play();
         render_chunks(&mut r, 30_000);
         r.set_project(project(vec![Bar::new(Meter::new(4, 4), 240.0)]));
+        let pos = r.position_at(30_000);
+        assert_eq!((pos.bar, pos.beat), (Some(0), 1));
+        assert!((pos.phase - 0.5).abs() < 1e-4, "phase {}", pos.phase);
         render_chunks(&mut r, 120_000);
         assert_eq!(
             events(&r),
             vec![
-                0, 24_000, 48_000, 72_000, 96_000, 108_000, 120_000, 132_000, 144_000
+                0, 24_000, 36_000, 48_000, 60_000, 72_000, 84_000, 96_000, 108_000, 120_000,
+                132_000, 144_000
             ]
+        );
+    }
+
+    #[test]
+    fn meter_shrink_applies_to_the_current_bar() {
+        let mut r = Renderer::new(SR, project(vec![Bar::new(Meter::new(4, 4), 120.0)]));
+        r.play();
+        render_chunks(&mut r, 30_000);
+        r.set_project(project(vec![Bar::new(Meter::new(2, 4), 120.0)]));
+        render_chunks(&mut r, 200_000);
+        assert_eq!(
+            events(&r),
+            vec![
+                0, 24_000, 48_000, 72_000, 96_000, 120_000, 144_000, 168_000, 192_000, 216_000
+            ]
+        );
+    }
+
+    #[test]
+    fn meter_grow_applies_to_the_current_bar() {
+        let mut r = Renderer::new(SR, project(vec![Bar::new(Meter::new(4, 4), 120.0)]));
+        r.play();
+        render_chunks(&mut r, 30_000);
+        r.set_project(project(vec![Bar::new(Meter::new(6, 4), 120.0)]));
+        render_chunks(&mut r, 70_000);
+        let pos = r.position_at(100_000);
+        assert_eq!((pos.bar, pos.beat), (Some(0), 4));
+    }
+
+    #[test]
+    fn subdivision_change_applies_to_the_current_beat() {
+        let mut off = (*project(vec![Bar::new(Meter::new(4, 4), 120.0)])).clone();
+        off.subdivision = Subdivision::Off;
+        let mut r = Renderer::new(SR, Arc::new(off));
+        r.play();
+        render_chunks(&mut r, 30_000);
+        let mut eighth = (*project(vec![Bar::new(Meter::new(4, 4), 120.0)])).clone();
+        eighth.subdivision = Subdivision::Eighth;
+        r.set_project(Arc::new(eighth));
+        render_chunks(&mut r, 70_000);
+        assert_eq!(
+            events(&r),
+            vec![0, 24_000, 36_000, 48_000, 60_000, 72_000, 84_000, 96_000]
         );
     }
 

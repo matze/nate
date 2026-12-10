@@ -47,11 +47,11 @@ Source of truth: `src/model.rs`.
   frames; click events are scheduled at absolute frame positions.
 - Keep the integer/rounding scheduling scheme (rounded bar lengths and
   beat/subdivision offsets). Do not replace it with accumulating float time.
-- Playback loops forever. `Play` starts at bar 0; `Stop` applies any pending
-  project.
-- Tempo, meter, accent, subdivision, and sequence-shape edits made while playing
-  are queued and applied at the next bar line. Edits while stopped apply
-  immediately.
+- Playback loops forever. `Play` starts at bar 0; `Stop` halts playback.
+- Tempo, meter, accent, subdivision, and sequence-shape edits apply immediately
+  while playing. The grid re-anchors on the last click, so the remainder of the
+  current beat follows the new timing; a meter that ends before the current
+  position starts the next bar at once.
 - UI playhead is delay-compensated from `snd_pcm_delay()`, including
   previous-bar mapping for boundary lag. Preserve it.
 - The audio thread owns the renderer; UI communicates over `std::sync::mpsc`,
@@ -186,7 +186,7 @@ insufficient.
 
 - No count-in.
 - No tempo ramps/accelerando, swing/shuffle, setlists, MIDI control, or per-beat
-  custom click sounds. Tempo changes take effect at bar lines.
+  custom click sounds. Tempo changes take effect from the last click.
 - Device list is enumerated at startup; no hot-plug refresh.
 - One global subdivision setting, not per bar.
 - Compound meters are counted by their denominator note value, not by dotted
