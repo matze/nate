@@ -37,6 +37,8 @@ const INSERT_DIVIDER_CLEARANCE: f32 = 3.0;
 const BAR_SIZE: egui::Vec2 = egui::vec2(132.0, 184.0);
 /// Height of the top bar's single row, and of the transport button in it.
 const TRANSPORT_HEIGHT: f32 = 36.0;
+/// Inset of the top bar, bar strip and hints, shared with the transport button.
+const PANEL_MARGIN: egui::Margin = egui::Margin::symmetric(14, 12);
 /// Height of the tempo area at the top of a bar; the wheel edits the tempo
 /// there.
 const TEMPO_ZONE_HEIGHT: f32 = 70.0;
@@ -915,27 +917,21 @@ impl eframe::App for NateApp {
         let error = self.audio.error.lock().unwrap().clone();
 
         egui::Panel::top("transport")
-            .frame(
-                egui::Frame::new()
-                    .inner_margin(egui::Margin::symmetric(14, 12))
-                    .fill(PANEL),
-            )
+            .frame(egui::Frame::new().inner_margin(PANEL_MARGIN).fill(PANEL))
             .show(root, |ui| {
                 self.transport(ui, &position, error.as_deref());
             });
 
         // Drawn before the bars, so the hint uses the previous frame's hover.
         egui::Panel::bottom("hints")
-            .frame(
-                egui::Frame::new()
-                    .inner_margin(egui::Margin::symmetric(8, 12))
-                    .fill(PANEL),
-            )
+            .frame(egui::Frame::new().inner_margin(PANEL_MARGIN).fill(PANEL))
             .show(root, |ui| hints(ui, self.hover));
 
-        egui::CentralPanel::default().show(root, |ui| {
-            self.hover = self.bar_strip(ui, &position);
-        });
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().inner_margin(PANEL_MARGIN).fill(PANEL))
+            .show(root, |ui| {
+                self.hover = self.bar_strip(ui, &position);
+            });
 
         self.bar_editor(&ctx);
 
