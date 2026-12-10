@@ -19,11 +19,19 @@ const EMERALD: egui::Color32 = egui::Color32::from_rgb(0x2a, 0x6b, 0x55);
 const RED: egui::Color32 = egui::Color32::from_rgb(0xb0, 0x4e, 0x48);
 /// Faint highlight of the bar zone under the pointer.
 const ZONE_HOVER: egui::Color32 = egui::Color32::from_rgba_premultiplied(10, 10, 10, 10);
-const BAR_GAP: f32 = 24.0;
+const BAR_GAP: f32 = 30.0;
+/// Extra width the hovered gap gains while the insert control is open.
+const INSERT_GAP_GROWTH: f32 = 16.0;
 /// Vertical space between rows of bars.
 const BAR_ROW_GAP: f32 = 16.0;
 /// Radius of the insert control at full size; it stays inside the gap.
 const INSERT_RADIUS: f32 = 10.0;
+/// Half-length of the insert plus at full size.
+const INSERT_PLUS_ARM: f32 = 7.0;
+/// Distance of the gap divider from the top and bottom of the bar row.
+const INSERT_DIVIDER_INSET: f32 = 14.0;
+/// Clear space between the divider and the insert control.
+const INSERT_DIVIDER_CLEARANCE: f32 = 3.0;
 const BAR_SIZE: egui::Vec2 = egui::vec2(132.0, 144.0);
 /// Height of the meter label area at the top of a bar; the wheel edits the
 /// meter there.
@@ -56,7 +64,9 @@ const TEMPO_VALUE_Y: f32 = 91.0;
 const METER_BAND_HEIGHT: f32 = 46.0;
 const TEMPO_BAND_HEIGHT: f32 = 28.0;
 /// How long the pointer rests on a gap before the insert control grows.
-const INSERT_HOVER_DELAY: f64 = 0.3;
+const INSERT_HOVER_DELAY: f64 = 0.15;
+/// Duration of the insert gap and control animation.
+const INSERT_ANIM_SECS: f32 = 0.08;
 
 fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
@@ -567,9 +577,12 @@ impl NateApp {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                // Every cell is followed by a fixed gap, so the rows hold as many
-                // bar-and-gap pairs as fit; the add cell counts as one more cell.
-                let per_row = ((ui.available_width() / (BAR_SIZE.x + BAR_GAP)) as usize).max(1);
+                // Rows reserve room for one grown gap, so a hovered gap widens
+                // within its row and the add cell counts as one more cell.
+                let per_row =
+                    (((ui.available_width() - INSERT_GAP_GROWTH) / (BAR_SIZE.x + BAR_GAP))
+                        as usize)
+                        .max(1);
                 ui.spacing_mut().item_spacing.y = BAR_ROW_GAP;
                 for row_start in (0..=bar_count).step_by(per_row) {
                     ui.horizontal(|ui| {
@@ -1310,16 +1323,20 @@ fn dot_layout(rect: egui::Rect, beats: usize) -> (f32, f32) {
 
 fn insert_gap(ui: &mut egui::Ui, after: usize, neighbor: egui::Rect) -> egui::Response {
     let id = ui.scope_id().with(("insert_gap", after));
+    let previous_t = ui
+        .ctx()
+        .data(|data| data.get_temp::<f32>(id.with("width")).unwrap_or(0.0));
+    let open_width = BAR_GAP + INSERT_GAP_GROWTH * previous_t;
     let hit = ui
         .input(|input| input.pointer.hover_pos())
         .is_some_and(|pos| {
             pos.x >= neighbor.right()
-                && pos.x < neighbor.right() + BAR_GAP
+                && pos.x < neighbor.right() + open_width
                 && pos.y >= neighbor.top()
                 && pos.y <= neighbor.bottom()
         });
-    // Grow the control only once the pointer rests on the gap, so sweeping
-    // across the strip does not make every gap open and shift the bars.
+    // Open the control and its gap only once the pointer rests on the gap, so
+    // sweeping across the strip does not make every gap open and shift a row.
     let now = ui.input(|input| input.time);
     let hovered_since = ui.ctx().data_mut(|data| {
         let key = id.with("hovered_since");
@@ -1337,33 +1354,45 @@ fn insert_gap(ui: &mut egui::Ui, after: usize, neighbor: egui::Rect) -> egui::Re
             .request_repaint_after(Duration::from_secs_f64(waiting));
     }
 
-    let t = ui.ctx().animate_bool_with_time(id, armed, 0.14);
+    let t = ui.ctx().animate_bool_with_time(id, armed, INSERT_ANIM_SECS);
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(id.with("width"), t));
     if (armed && t < 1.0) || (!armed && t > 0.0) {
         ui.ctx().request_repaint();
     }
+    let gap = BAR_GAP + INSERT_GAP_GROWTH * t;
     let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(BAR_GAP, neighbor.height()), egui::Sense::click());
+        ui.allocate_exact_size(egui::vec2(gap, neighbor.height()), egui::Sense::click());
     if hit || response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         let center = rect.center();
-        if t < 0.05 {
-            painter.line_segment(
-                [
-                    egui::pos2(center.x, rect.top() + 14.0),
-                    egui::pos2(center.x, rect.bottom() - 14.0),
-                ],
-                egui::Stroke::new(
-                    1.0,
-                    egui::Color32::from_rgba_unmultiplied(BORDER.r(), BORDER.g(), BORDER.b(), 40),
-                ),
-            );
-        }
+        let radius = INSERT_RADIUS;
+        let top = rect.top() + INSERT_DIVIDER_INSET;
+        let bottom = rect.bottom() - INSERT_DIVIDER_INSET;
         if t > 0.01 {
             let alpha = (t * 255.0) as u8;
-            let radius = 4.0 + (INSERT_RADIUS - 4.0) * t;
+            let split = radius + INSERT_DIVIDER_CLEARANCE;
+            let divider = egui::Stroke::new(
+                1.0,
+                egui::Color32::from_rgba_unmultiplied(TEAL.r(), TEAL.g(), TEAL.b(), alpha),
+            );
+            painter.line_segment(
+                [
+                    egui::pos2(center.x, top),
+                    egui::pos2(center.x, center.y - split),
+                ],
+                divider,
+            );
+            painter.line_segment(
+                [
+                    egui::pos2(center.x, center.y + split),
+                    egui::pos2(center.x, bottom),
+                ],
+                divider,
+            );
             painter.circle_filled(
                 center,
                 radius,
@@ -1382,9 +1411,9 @@ fn insert_gap(ui: &mut egui::Ui, after: usize, neighbor: egui::Rect) -> egui::Re
                     egui::Color32::from_rgba_unmultiplied(TEAL.r(), TEAL.g(), TEAL.b(), alpha),
                 ),
             );
-            let arm = 4.0 + 2.0 * t;
+            let arm = INSERT_PLUS_ARM;
             let plus = egui::Color32::from_rgba_unmultiplied(TEXT.r(), TEXT.g(), TEXT.b(), alpha);
-            let plus_stroke = egui::Stroke::new(1.8, plus);
+            let plus_stroke = egui::Stroke::new(2.0, plus);
             painter.line_segment(
                 [
                     egui::pos2(center.x, center.y - arm),

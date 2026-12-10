@@ -88,14 +88,16 @@ Source of truth: `src/model.rs`.
 - Bar-strip geometry, gaps, and animation constants live in `ui.rs`. Reuse them;
   do not duplicate values.
 - Bars wrap into rows that fill the window width, inside a vertical scroll
-  area with a solid scrollbar. Every cell is followed by a gap of fixed width,
-  so hovering never reflows the rows.
+  area with a solid scrollbar. Rows reserve `INSERT_GAP_GROWTH` so a hovered
+  gap widens within its row instead of pushing a bar to the next row.
 - Gaps between bars are interactive insert targets. After the pointer rests on
-  a gap for `INSERT_HOVER_DELAY`, an insert control grows inside the gap; it
-  must not overlap either neighbouring bar.
-- Draw the insert plus with centered line segments, not a font glyph; hide the
-  divider while the button is visible. Request repaint while the hover delay
-  and the animation run in either direction.
+  a gap for `INSERT_HOVER_DELAY`, the gap widens while the insert control fades
+  in at full size; the control must not overlap either neighbouring bar.
+- Draw the insert plus with centered line segments, not a font glyph. The gap
+  divider uses the `TEAL` highlight at full height, split into a segment above
+  and below the control, and fades in with the control; it is hidden at rest.
+  Request repaint while the hover delay and the animation run in either
+  direction.
 - The add cell uses the same resting spacing before it as inter-bar gaps.
 - Clicking a gap inserts a copy of the bar before it and selects the new bar.
   The add cell appends a copy of the last bar. Keyboard `A` inserts a copy after
