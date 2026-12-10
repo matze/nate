@@ -73,6 +73,8 @@ pub struct Status {
     bar: AtomicU32,
     beat: AtomicU32,
     phase_bits: AtomicU32,
+    repeat: AtomicU32,
+    repeats: AtomicU32,
 }
 
 impl Default for Status {
@@ -84,6 +86,8 @@ impl Default for Status {
             bar: AtomicU32::new(NO_BAR),
             beat: AtomicU32::new(0),
             phase_bits: AtomicU32::new(0),
+            repeat: AtomicU32::new(0),
+            repeats: AtomicU32::new(0),
         }
     }
 }
@@ -100,6 +104,8 @@ impl Status {
             },
             beat: self.beat.load(Ordering::Relaxed),
             phase: f32::from_bits(self.phase_bits.load(Ordering::Relaxed)),
+            repeat: self.repeat.load(Ordering::Relaxed),
+            repeats: self.repeats.load(Ordering::Relaxed),
         }
     }
 
@@ -112,6 +118,8 @@ impl Status {
         self.beat.store(position.beat, Ordering::Relaxed);
         self.phase_bits
             .store(position.phase.to_bits(), Ordering::Relaxed);
+        self.repeat.store(position.repeat, Ordering::Relaxed);
+        self.repeats.store(position.repeats, Ordering::Relaxed);
     }
 }
 

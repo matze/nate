@@ -1,6 +1,8 @@
 use crate::audio::{Audio, Command, DeviceOption};
 use crate::engine::Position;
-use crate::model::{Accent, Bar, MAX_BEATS, MAX_BPM, MIN_BPM, Meter, Paths, Project, Subdivision};
+use crate::model::{
+    Accent, Bar, MAX_BEATS, MAX_BPM, MAX_REPEATS, MIN_BPM, Meter, Paths, Project, Subdivision,
+};
 use eframe::egui;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -32,18 +34,22 @@ const INSERT_PLUS_ARM: f32 = 7.0;
 const INSERT_DIVIDER_INSET: f32 = 14.0;
 /// Clear space between the divider and the insert control.
 const INSERT_DIVIDER_CLEARANCE: f32 = 3.0;
-const BAR_SIZE: egui::Vec2 = egui::vec2(132.0, 144.0);
+const BAR_SIZE: egui::Vec2 = egui::vec2(132.0, 184.0);
 /// Height of the meter label area at the top of a bar; the wheel edits the
 /// meter there.
 const METER_ZONE_HEIGHT: f32 = 70.0;
 /// Horizontal inset of the beat-dot row inside a bar.
 const DOT_INSET: f32 = 10.0;
 /// Distance of the beat-dot row from the bottom of a bar.
-const DOT_ROW_OFFSET: f32 = 14.0;
+const DOT_ROW_OFFSET: f32 = 54.0;
 /// How far above the dot row clicks and the wheel still count as the dot band.
 const DOT_BAND_REACH: f32 = 15.0;
+/// Footer row under the beat dots that edits the bar's repeat count.
+const REPEAT_ROW_HEIGHT: f32 = 40.0;
 /// BPM step for Shift with the arrow keys and the wheel.
 const COARSE_BPM_STEP: f64 = 5.0;
+/// Repeat-count step for Shift with the wheel and keyboard.
+const COARSE_REPEAT_STEP: u16 = 5;
 /// Distance of the nudge arrows' centre from the right edge of the value band.
 const ARROW_INSET: f32 = 9.0;
 const ARROW_HIT_WIDTH: f32 = 20.0;
@@ -556,7 +562,13 @@ impl NateApp {
         ui.add_space(4.0);
 
         let playing_bar = position.bar;
-        let next_bar = playing_bar.map(|bar| (bar + 1) % self.project.bars.len());
+        let next_bar = playing_bar.and_then(|bar| {
+            if position.repeat < position.repeats {
+                None
+            } else {
+                Some((bar + 1) % self.project.bars.len())
+            }
+        });
         let mut clicked = None;
         let mut scroll_target = None;
         let mut add_clicked = false;
@@ -608,6 +620,11 @@ impl NateApp {
                             } else {
                                 None
                             };
+                            let current_repeat = if playing_bar == Some(index) {
+                                Some(position.repeat)
+                            } else {
+                                None
+                            };
                             let cell = bar_cell(
                                 ui,
                                 bar,
@@ -615,10 +632,15 @@ impl NateApp {
                                 playing_bar == Some(index),
                                 next_bar == Some(index),
                                 current_beat,
+                                current_repeat,
                             );
                             let response = cell.response;
                             hover = hover.or(cell.hover);
                             let handled_click = cell.accent.is_some() || cell.nudge.is_some();
+                            let over_repeat = response
+                                .hover_pos()
+                                .is_some_and(|pos| repeat_row(response.rect).contains(pos));
+                            let editor_pos = response.rect.left_bottom() + egui::vec2(10.0, 8.0);
 
                             if let Some(beat) = cell.accent {
                                 accent_edit = Some((index, beat));
@@ -644,8 +666,7 @@ impl NateApp {
                                     wheel_edit = Some((index, bar_zone(response.rect, pos), steps));
                                 }
                             }
-                            let editor_pos = response.rect.left_bottom() + egui::vec2(10.0, 8.0);
-                            if response.double_clicked() && !handled_click {
+                            if response.double_clicked() && !handled_click && !over_repeat {
                                 edit_request = Some((index, editor_pos));
                             }
 
@@ -780,6 +801,14 @@ impl NateApp {
                     StepSize::Coarse => COARSE_BPM_STEP,
                 };
                 bar.bpm = (bar.bpm + f64::from(steps) * step).clamp(MIN_BPM, MAX_BPM);
+            }
+            (BarZone::Repeat, _) => {
+                let step = match step_size {
+                    StepSize::Fine => 1,
+                    StepSize::Coarse => i32::from(COARSE_REPEAT_STEP),
+                };
+                bar.repeats =
+                    (i32::from(bar.repeats) + steps * step).clamp(1, i32::from(MAX_REPEATS)) as u16;
             }
             (BarZone::Dots, _) => return,
         }
@@ -1016,6 +1045,7 @@ enum BarZone {
     Meter,
     Tempo,
     Dots,
+    Repeat,
 }
 
 /// How far one wheel notch or arrow click moves a value.
@@ -1032,7 +1062,9 @@ impl StepSize {
 }
 
 fn bar_zone(rect: egui::Rect, pos: egui::Pos2) -> BarZone {
-    if pos.y < rect.top() + METER_ZONE_HEIGHT {
+    if pos.y >= repeat_row(rect).top() {
+        BarZone::Repeat
+    } else if pos.y < rect.top() + METER_ZONE_HEIGHT {
         BarZone::Meter
     } else if pos.y < tempo_zone_bottom(rect) {
         BarZone::Tempo
@@ -1045,13 +1077,20 @@ fn tempo_zone_bottom(rect: egui::Rect) -> f32 {
     dot_row_y(rect) - DOT_BAND_REACH
 }
 
+fn repeat_row(rect: egui::Rect) -> egui::Rect {
+    egui::Rect::from_min_max(
+        egui::pos2(rect.left(), rect.bottom() - REPEAT_ROW_HEIGHT),
+        rect.right_bottom(),
+    )
+}
+
 /// The band around a zone's value that is highlighted on hover and holds the
 /// nudge arrows.
 fn value_band(rect: egui::Rect, zone: BarZone) -> Option<egui::Rect> {
     let (center, height) = match zone {
         BarZone::Meter => (METER_VALUE_Y, METER_BAND_HEIGHT),
         BarZone::Tempo => (TEMPO_VALUE_Y, TEMPO_BAND_HEIGHT),
-        BarZone::Dots => return None,
+        BarZone::Dots | BarZone::Repeat => return None,
     };
     Some(egui::Rect::from_center_size(
         egui::pos2(rect.center().x, rect.top() + center),
@@ -1105,11 +1144,13 @@ fn bar_cell(
     playing: bool,
     next: bool,
     current_beat: Option<u32>,
+    current_repeat: Option<u32>,
 ) -> BarCell {
     let (rect, response) = ui.allocate_exact_size(BAR_SIZE, egui::Sense::click());
     let beats = bar.accents.len();
     let hover_pos = response.hover_pos();
     let hovered_beat = hover_pos.and_then(|pos| dot_at(rect, beats, pos));
+    let hovered_repeat = hover_pos.is_some_and(|pos| repeat_row(rect).contains(pos));
     let hovered_zone = hover_pos.and_then(|pos| {
         let zone = bar_zone(rect, pos);
         value_band(rect, zone).map(|band| (zone, band))
@@ -1233,16 +1274,49 @@ fn bar_cell(
                 }
             }
         }
+
+        let repeats = bar.repeats.max(1);
+        let label = if playing && repeats > 1 {
+            format!(
+                "{}/{}",
+                current_repeat.unwrap_or(1).clamp(1, u32::from(repeats)),
+                repeats
+            )
+        } else if repeats > 1 {
+            format!("×{repeats}")
+        } else {
+            "×1".to_owned()
+        };
+        let color = if repeats > 1 {
+            GOLD
+        } else if hovered_repeat {
+            TEXT
+        } else {
+            TEXT_WEAK
+        };
+        let galley =
+            painter.layout_no_wrap(label, egui::TextStyle::Body.resolve(ui.style()), color);
+        let ink = galley.mesh_bounds;
+        let center = repeat_row(rect).center();
+        painter.galley(
+            egui::pos2(center.x - ink.center().x, center.y - ink.center().y),
+            galley,
+            color,
+        );
     }
 
-    let hover = match (hovered_beat, hovered_zone) {
-        (Some(beat), _) => bar
-            .accents
-            .get(beat)
-            .map(|&accent| Hover::Beat(beat, accent)),
-        (None, Some((BarZone::Meter, _))) => Some(Hover::Meter),
-        (None, Some((BarZone::Tempo, _))) => Some(Hover::Tempo),
-        (None, _) => None,
+    let hover = if hovered_repeat {
+        Some(Hover::Repeat)
+    } else {
+        match (hovered_beat, hovered_zone) {
+            (Some(beat), _) => bar
+                .accents
+                .get(beat)
+                .map(|&accent| Hover::Beat(beat, accent)),
+            (None, Some((BarZone::Meter, _))) => Some(Hover::Meter),
+            (None, Some((BarZone::Tempo, _))) => Some(Hover::Tempo),
+            (None, _) => None,
+        }
     };
     BarCell {
         response,
@@ -1258,6 +1332,7 @@ enum Hover {
     Meter,
     Tempo,
     Beat(usize, Accent),
+    Repeat,
     Gap,
     AddCell,
 }
@@ -1275,6 +1350,7 @@ fn hover_hint(hover: Option<Hover>) -> String {
             beat + 1,
             accent.label()
         ),
+        Some(Hover::Repeat) => "Wheel changes the repeat count, with Shift by 5.".to_owned(),
         Some(Hover::Gap) => "Click to insert a copy of the bar on the left.".to_owned(),
         Some(Hover::AddCell) => "Click to add a copy of the last bar.".to_owned(),
         None => "Hover a bar to see how to edit it. \
@@ -1297,7 +1373,7 @@ fn dot_at(rect: egui::Rect, beats: usize, pos: egui::Pos2) -> Option<usize> {
     if beats == 0 {
         return None;
     }
-    if pos.y < dot_row_y(rect) - DOT_BAND_REACH || pos.y > rect.bottom() {
+    if pos.y < dot_row_y(rect) - DOT_BAND_REACH || pos.y >= repeat_row(rect).top() {
         return None;
     }
     let (start, spacing) = dot_layout(rect, beats);

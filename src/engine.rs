@@ -10,6 +10,10 @@ pub struct Position {
     pub beat: u32,
     /// Fractional progress through the current beat, 0.0..1.0.
     pub phase: f32,
+    /// One-based pass through the current bar.
+    pub repeat: u32,
+    /// Total passes of the current bar.
+    pub repeats: u32,
 }
 
 impl Position {
@@ -19,6 +23,8 @@ impl Position {
             bar: None,
             beat: 0,
             phase: 0.0,
+            repeat: 0,
+            repeats: 0,
         }
     }
 }
@@ -84,6 +90,8 @@ struct PrevBar {
     idx: usize,
     beat_len: f64,
     beats: u32,
+    repeat_idx: u32,
+    repeats: u32,
 }
 
 pub struct Renderer {
@@ -92,6 +100,7 @@ pub struct Renderer {
     frame: u64,
     playing: bool,
     bar_idx: usize,
+    repeat_idx: u32,
     beat_idx: u32,
     sub_idx: u32,
     bar_start: u64,
@@ -112,6 +121,7 @@ impl Renderer {
             frame: 0,
             playing: false,
             bar_idx: 0,
+            repeat_idx: 0,
             beat_idx: 0,
             sub_idx: 0,
             bar_start: 0,
@@ -149,6 +159,8 @@ impl Renderer {
         self.bar_idx = self.bar_idx.min(self.project.bars.len() - 1);
         self.beat_len = self.sample_rate as f64 * 60.0 / self.bar().bpm;
         let beats = self.beats();
+        let repeats = u32::from(self.bar().repeats.max(1));
+        self.repeat_idx = self.repeat_idx.min(repeats - 1);
         let div = self.project.subdivision.divisions();
         let next_index = self.beat_idx as u64 * old_div as u64 + self.sub_idx as u64;
 
@@ -195,6 +207,7 @@ impl Renderer {
         }
         self.playing = true;
         self.bar_idx = 0;
+        self.repeat_idx = 0;
         self.beat_idx = 0;
         self.sub_idx = 0;
         self.bar_start = self.frame;
@@ -257,17 +270,25 @@ impl Renderer {
 
     fn end_bar(&mut self) {
         let beats = self.beats();
+        let repeats = u32::from(self.bar().repeats.max(1));
         let bar_len = (beats as f64 * self.beat_len).round() as u64;
         self.prev_bar = Some(PrevBar {
             start: self.bar_start,
             idx: self.bar_idx,
             beat_len: self.beat_len,
             beats,
+            repeat_idx: self.repeat_idx,
+            repeats,
         });
         self.bar_start += bar_len;
         self.beat_idx = 0;
         self.sub_idx = 0;
-        self.bar_idx = (self.bar_idx + 1) % self.project.bars.len();
+        if self.repeat_idx + 1 < repeats {
+            self.repeat_idx += 1;
+        } else {
+            self.repeat_idx = 0;
+            self.bar_idx = (self.bar_idx + 1) % self.project.bars.len();
+        }
         self.load_bar();
     }
 
@@ -319,19 +340,37 @@ impl Renderer {
             && frame < self.bar_start
             && frame >= prev.start
         {
-            return position_in(prev.start, prev.beat_len, prev.beats, prev.idx, frame);
+            return position_in(
+                prev.start,
+                prev.beat_len,
+                prev.beats,
+                prev.idx,
+                prev.repeat_idx,
+                prev.repeats,
+                frame,
+            );
         }
         position_in(
             self.bar_start,
             self.beat_len,
             self.beats(),
             self.bar_idx,
+            self.repeat_idx,
+            u32::from(self.bar().repeats.max(1)),
             frame,
         )
     }
 }
 
-fn position_in(start: u64, beat_len: f64, beats: u32, bar_idx: usize, frame: u64) -> Position {
+fn position_in(
+    start: u64,
+    beat_len: f64,
+    beats: u32,
+    bar_idx: usize,
+    repeat_idx: u32,
+    repeats: u32,
+    frame: u64,
+) -> Position {
     let rel = frame.saturating_sub(start) as f64;
     let pos = if beat_len > 0.0 { rel / beat_len } else { 0.0 };
     let beat = (pos.floor() as u32).min(beats.saturating_sub(1));
@@ -340,6 +379,12 @@ fn position_in(start: u64, beat_len: f64, beats: u32, bar_idx: usize, frame: u64
         bar: Some(bar_idx),
         beat,
         phase: (pos - beat as f64).clamp(0.0, 0.9999) as f32,
+        repeat: if repeats == 0 {
+            0
+        } else {
+            (repeat_idx + 1).min(repeats)
+        },
+        repeats,
     }
 }
 
@@ -389,6 +434,57 @@ mod tests {
             events(&r),
             vec![0, 24_000, 48_000, 72_000, 96_000, 120_000, 144_000, 168_000]
         );
+    }
+
+    #[test]
+    fn a_bar_repeats_before_the_sequence_advances() {
+        let mut first = Bar::new(Meter::new(4, 4), 120.0);
+        first.repeats = 2;
+        let second = Bar::new(Meter::new(3, 4), 120.0);
+        let mut r = Renderer::new(SR, project(vec![first, second]));
+        r.play();
+        render_chunks(&mut r, 100_000);
+
+        let current = r.position_at(100_000);
+        assert_eq!(
+            (current.bar, current.repeat, current.repeats),
+            (Some(0), 2, 2)
+        );
+        let previous = r.position_at(95_000);
+        assert_eq!(
+            (previous.bar, previous.repeat, previous.repeats),
+            (Some(0), 1, 2)
+        );
+
+        render_chunks(&mut r, 170_000);
+        assert_eq!(
+            events(&r),
+            vec![
+                0, 24_000, 48_000, 72_000, 96_000, 120_000, 144_000, 168_000, 192_000, 216_000,
+                240_000, 264_000
+            ]
+        );
+    }
+
+    #[test]
+    fn lowering_repeats_while_playing_advances_at_the_bar_line() {
+        let mut first = Bar::new(Meter::new(4, 4), 120.0);
+        first.repeats = 3;
+        let second = Bar::new(Meter::new(3, 4), 120.0);
+        let mut r = Renderer::new(SR, project(vec![first, second]));
+        r.play();
+        render_chunks(&mut r, 100_000);
+
+        let mut shortened = Bar::new(Meter::new(4, 4), 120.0);
+        shortened.repeats = 1;
+        r.set_project(project(vec![shortened, Bar::new(Meter::new(3, 4), 120.0)]));
+        let current = r.position_at(100_000);
+        assert_eq!((current.repeat, current.repeats), (1, 1));
+
+        render_chunks(&mut r, 100_000);
+        let next = r.position_at(200_000);
+        assert_eq!((next.bar, next.repeat, next.repeats), (Some(1), 1, 1));
+        assert!((next.phase - 8000.0 / 24_000.0).abs() < 1e-4);
     }
 
     #[test]

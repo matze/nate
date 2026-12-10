@@ -28,8 +28,8 @@ The crate intentionally has few dependencies (`alsa`, `eframe`, `serde`,
 Source of truth: `src/model.rs`.
 
 - Always call `Project::sanitize()` after loading or structurally changing a
-  project. The sequence must never be empty and every bar's accent count must
-  match its meter.
+  project. The sequence must never be empty, every bar's accent count must
+  match its meter, and every bar's `repeats` count is clamped to `1..=99`.
 - BPM denotes the meter's denominator note. This is intentional: odd/compound
   meters are counted by their written beat unit.
 - Unknown JSON fields are ignored by serde; keep project files forward/backward
@@ -48,6 +48,10 @@ Source of truth: `src/model.rs`.
 - Keep the integer/rounding scheduling scheme (rounded bar lengths and
   beat/subdivision offsets). Do not replace it with accumulating float time.
 - Playback loops forever. `Play` starts at bar 0; `Stop` halts playback.
+- A bar's `repeats` count plays it that many times before the sequence advances.
+  The repeat pass is part of `Position` and is published through `Status`.
+  Changing the count while playing is decided at the next bar line; lowering it
+  below the current pass clamps the displayed pass and advances at that line.
 - Tempo, meter, accent, subdivision, and sequence-shape edits apply immediately
   while playing. The grid re-anchors on the last click, so the remainder of the
   current beat follows the new timing; a meter that ends before the current
@@ -87,6 +91,11 @@ Source of truth: `src/model.rs`.
 
 - Bar-strip geometry, gaps, and animation constants live in `ui.rs`. Reuse them;
   do not duplicate values.
+- Bar cards are `132×184`. The 40 px footer below the beat dots shows the repeat
+  count as plain centered text in the Body size: muted `×1`, `GOLD` `×N`, and
+  `pass/total` while that bar is playing. The footer is wheel-only, with no
+  divider, border, or editor. Center the text on its glyph ink bounds so the
+  visible padding is equal above and below, regardless of font ascent/descent.
 - Bars wrap into rows that fill the window width, inside a vertical scroll
   area with a solid scrollbar. Rows reserve `INSERT_GAP_GROWTH` so a hovered
   gap widens within its row instead of pushing a bar to the next row.
@@ -106,7 +115,8 @@ Source of truth: `src/model.rs`.
   everywhere else. Playback auto-centers the active bar.
 - Selection is a contiguous range. Toolbar meter edits and the BPM keyboard
   shortcuts apply to the whole selection. Editing a beat dot or using the wheel
-  selects one bar; gap insertion selects the new bar.
+  selects one bar; gap insertion selects the new bar. The repeat footer is
+  wheel-only and does not open an editor.
 - Beat dots are clickable; clicking the dot band cycles that beat's accent and
   selects the bar. Show hover feedback and mark the currently playing beat while
   its bar is active.
@@ -118,7 +128,8 @@ Source of truth: `src/model.rs`.
 
 - Wheel over the meter edits the beat count; Shift changes the note value. Wheel
   over the tempo area makes fine steps; Shift makes coarse steps. Wheel over the
-  dot area does nothing.
+  dot area does nothing. Wheel over the repeat footer changes the count by 1,
+  with Shift by 5.
 - Hovering the meter or tempo area highlights a band centred on its value and
   shows up/down arrows at the band's right edge. Meter labels too wide to clear
   the arrows use the smaller fixed size `METER_FONT_SIZE_WIDE`. Clicking an
@@ -126,16 +137,16 @@ Source of truth: `src/model.rs`.
   open the editor.
 - Right-clicking a bar opens a menu with Edit, Duplicate and Delete. A
   right-click outside the selection selects that bar first; Delete removes the
-  whole selection.
+  whole selection. Repeat counts are not in the menu.
 - On the X11 backend, a wheel notch can be reported as button press plus
   release. `dedupe_wheel` and per-frame capping exist only for that case and
   must stay disabled on Wayland; do not infer Wayland behaviour from X11 test
   results.
 - Tap tempo rounds its result to the nearest integer and resets after a pause.
   Manual tempo entry may stay fractional.
-- Double-clicking a bar outside the dot band opens the anchored exact-value
-  editor. Escape or the close button dismisses it; keep it on the shared type
-  scale.
+- Double-clicking a bar outside the dot and repeat bands opens the anchored
+  exact-value editor. Escape or the close button dismisses it; keep it on the
+  shared type scale.
 - Shortcuts are ignored while any widget wants keyboard input. Keep shortcut
   behavior and the `SHORTCUTS` keycap row in sync.
 - The hint panel at the bottom explains whatever the pointer is over (`Hover`,
@@ -191,6 +202,8 @@ bar cells, insert gaps, and editor. Static checks alone are insufficient.
   custom click sounds. Tempo changes take effect from the last click.
 - Device list is enumerated at startup; no hot-plug refresh.
 - One global subdivision setting, not per bar.
+- Repeat counts are per bar and wheel-only; there are no repeat groups or
+  multi-bar repeat brackets.
 - Compound meters are counted by their denominator note value, not by dotted
   beats.
 

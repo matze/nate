@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 pub const MIN_BPM: f64 = 20.0;
 pub const MAX_BPM: f64 = 300.0;
 pub const MAX_BEATS: u8 = 16;
+pub const MAX_REPEATS: u16 = 99;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Meter {
@@ -99,11 +100,22 @@ impl Subdivision {
     }
 }
 
+fn default_repeats() -> u16 {
+    1
+}
+
+fn repeats_are_one(repeats: &u16) -> bool {
+    *repeats == 1
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Bar {
     pub meter: Meter,
     pub bpm: f64,
     pub accents: Vec<Accent>,
+    /// How many times this bar plays before the sequence advances.
+    #[serde(default = "default_repeats", skip_serializing_if = "repeats_are_one")]
+    pub repeats: u16,
 }
 
 impl Bar {
@@ -112,6 +124,7 @@ impl Bar {
             meter,
             bpm,
             accents: Vec::new(),
+            repeats: 1,
         };
         bar.sanitize();
         bar
@@ -123,6 +136,7 @@ impl Bar {
         }
 
         self.bpm = self.bpm.clamp(MIN_BPM, MAX_BPM);
+        self.repeats = self.repeats.clamp(1, MAX_REPEATS);
         self.set_meter(self.meter);
     }
 
@@ -365,6 +379,27 @@ mod tests {
         assert_eq!(loaded.bars.len(), 1);
         let kept = sibling(&tree.paths.session, "invalid");
         assert_eq!(std::fs::read_to_string(kept).unwrap(), "{ truncated");
+    }
+
+    #[test]
+    fn repeats_default_to_one_and_clamp() {
+        let old: Bar = serde_json::from_str(
+            r#"{"meter":{"beats":4,"unit":4},"bpm":120,"accents":["Strong","Normal","Normal","Normal"]}"#,
+        )
+        .unwrap();
+        assert_eq!(old.repeats, 1);
+
+        let mut bar = Bar::new(Meter::new(4, 4), 120.0);
+        bar.repeats = 0;
+        bar.sanitize();
+        assert_eq!(bar.repeats, 1);
+        bar.repeats = u16::MAX;
+        bar.sanitize();
+        assert_eq!(bar.repeats, MAX_REPEATS);
+
+        bar.repeats = 4;
+        let value = serde_json::to_value(&bar).unwrap();
+        assert_eq!(value["repeats"], 4);
     }
 
     #[test]
