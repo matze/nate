@@ -79,8 +79,9 @@ Source of truth: `src/model.rs`.
   not add a second color convention.
 - No middot separators in user-facing strings. Use spacing, commas, or
   sentences.
-- Reuse the existing toolbar and status-row layout; keep left/right status
-  content on one visually aligned row.
+- The top bar holds transport, Tap, meter, subdivision and the device selector,
+  with the device picker right-aligned. There is no BPM control and no bottom
+  status row; audio and save errors appear in the top bar when present.
 
 ### Bar strip
 
@@ -101,9 +102,9 @@ Source of truth: `src/model.rs`.
   the current selection.
 - The wheel edits a bar when the pointer is over it and scrolls the rows
   everywhere else. Playback auto-centers the active bar.
-- Selection is a contiguous range. Toolbar BPM/meter edits apply to the whole
-  selection. Editing a beat dot or using the wheel selects one bar; gap
-  insertion selects the new bar.
+- Selection is a contiguous range. Toolbar meter edits and the BPM keyboard
+  shortcuts apply to the whole selection. Editing a beat dot or using the wheel
+  selects one bar; gap insertion selects the new bar.
 - Beat dots are clickable; clicking the dot band cycles that beat's accent and
   selects the bar. Show hover feedback and mark the currently playing beat while
   its bar is active.
@@ -135,10 +136,10 @@ Source of truth: `src/model.rs`.
   scale.
 - Shortcuts are ignored while any widget wants keyboard input. Keep shortcut
   behavior and the `SHORTCUTS` keycap row in sync.
-- The hint panel above the status row explains whatever the pointer is over
-  (`Hover`, `hover_hint`). It is drawn before the bars, so it shows the
-  previous frame's hover. Bar cards, gaps and the add cell have no tooltips;
-  keep the hint in sync with what each area does.
+- The hint panel at the bottom explains whatever the pointer is over (`Hover`,
+  `hover_hint`). It is drawn before the bars, so it shows the previous frame's
+  hover. Bar cards, gaps and the add cell have no tooltips; keep the hint in
+  sync with what each area does.
 
 ## UI verification
 
@@ -178,9 +179,8 @@ kill $NATE $XEPHYR; rm -rf $T
 - Stop Xephyr and the app by their PIDs and delete the temporary directory and
   screenshots afterwards. Do not leave debug hooks or `eprintln!` behind.
 
-Run the application after UI changes and inspect the actual toolbar, header, bar
-cells, insert gaps, editor, and status bar. Static checks alone are
-insufficient.
+Run the application after UI changes and inspect the actual top bar, hint panel,
+bar cells, insert gaps, and editor. Static checks alone are insufficient.
 
 ## Current scope / intentional omissions
 
