@@ -35,9 +35,9 @@ const INSERT_DIVIDER_INSET: f32 = 14.0;
 /// Clear space between the divider and the insert control.
 const INSERT_DIVIDER_CLEARANCE: f32 = 3.0;
 const BAR_SIZE: egui::Vec2 = egui::vec2(132.0, 184.0);
-/// Height of the meter label area at the top of a bar; the wheel edits the
-/// meter there.
-const METER_ZONE_HEIGHT: f32 = 70.0;
+/// Height of the tempo area at the top of a bar; the wheel edits the tempo
+/// there.
+const TEMPO_ZONE_HEIGHT: f32 = 70.0;
 /// Horizontal inset of the beat-dot row inside a bar.
 const DOT_INSET: f32 = 10.0;
 /// Distance of the beat-dot row from the bottom of a bar.
@@ -57,18 +57,19 @@ const ARROW_HIT_HEIGHT: f32 = 14.0;
 /// Half the width of a nudge arrow triangle.
 const ARROW_SIZE: f32 = 4.5;
 const ARROW_HEIGHT: f32 = 6.0;
-/// Size of the meter label, and of labels too wide for it such as 16/16.
-const METER_FONT_SIZE: f32 = 34.0;
-const METER_FONT_SIZE_WIDE: f32 = 28.0;
-/// Top of the meter label and the tempo label, from the top of a bar.
-const METER_TEXT_TOP: f32 = 22.0;
-const TEMPO_TEXT_TOP: f32 = 80.0;
-/// Visual centre of the meter and tempo digits, from the top of a bar. The
-/// hover band and the nudge arrows centre on these.
-const METER_VALUE_Y: f32 = 45.0;
-const TEMPO_VALUE_Y: f32 = 91.0;
-const METER_BAND_HEIGHT: f32 = 46.0;
-const TEMPO_BAND_HEIGHT: f32 = 28.0;
+/// Size of the tempo value, and of values too wide for it such as 180.5.
+const TEMPO_FONT_SIZE: f32 = 34.0;
+const TEMPO_FONT_SIZE_WIDE: f32 = 28.0;
+/// Horizontal offset of the second pass that emboldens the tempo value.
+const TEMPO_BOLD_OFFSET: f32 = 0.8;
+/// Size of the meter label below the tempo.
+const METER_FONT_SIZE: f32 = 18.0;
+/// Visual centre of the tempo value and the meter label, from the top of a
+/// bar. The hover band and the nudge arrows centre on these.
+const TEMPO_VALUE_Y: f32 = 45.0;
+const METER_VALUE_Y: f32 = 92.0;
+const TEMPO_BAND_HEIGHT: f32 = 46.0;
+const METER_BAND_HEIGHT: f32 = 30.0;
 /// How long the pointer rests on a gap before the insert control grows.
 const INSERT_HOVER_DELAY: f64 = 0.15;
 /// Duration of the insert gap and control animation.
@@ -1064,16 +1065,16 @@ impl StepSize {
 fn bar_zone(rect: egui::Rect, pos: egui::Pos2) -> BarZone {
     if pos.y >= repeat_row(rect).top() {
         BarZone::Repeat
-    } else if pos.y < rect.top() + METER_ZONE_HEIGHT {
-        BarZone::Meter
-    } else if pos.y < tempo_zone_bottom(rect) {
+    } else if pos.y < rect.top() + TEMPO_ZONE_HEIGHT {
         BarZone::Tempo
+    } else if pos.y < meter_zone_bottom(rect) {
+        BarZone::Meter
     } else {
         BarZone::Dots
     }
 }
 
-fn tempo_zone_bottom(rect: egui::Rect) -> f32 {
+fn meter_zone_bottom(rect: egui::Rect) -> f32 {
     dot_row_y(rect) - DOT_BAND_REACH
 }
 
@@ -1088,8 +1089,8 @@ fn repeat_row(rect: egui::Rect) -> egui::Rect {
 /// nudge arrows.
 fn value_band(rect: egui::Rect, zone: BarZone) -> Option<egui::Rect> {
     let (center, height) = match zone {
-        BarZone::Meter => (METER_VALUE_Y, METER_BAND_HEIGHT),
         BarZone::Tempo => (TEMPO_VALUE_Y, TEMPO_BAND_HEIGHT),
+        BarZone::Meter => (METER_VALUE_Y, METER_BAND_HEIGHT),
         BarZone::Dots | BarZone::Repeat => return None,
     };
     Some(egui::Rect::from_center_size(
@@ -1214,32 +1215,34 @@ fn bar_cell(
         }
 
         let x = rect.center().x;
-        let meter_label = |size| {
-            painter.layout_no_wrap(bar.meter.label(), egui::FontId::proportional(size), TEXT)
+        let tempo_text = fmt_bpm(bar.bpm);
+        let tempo_label = |size| {
+            painter.layout_no_wrap(tempo_text.clone(), egui::FontId::proportional(size), TEXT)
         };
         let free_width = rect.width() - 2.0 * (DOT_INSET + ARROW_INSET + ARROW_SIZE);
-        let full_size = meter_label(METER_FONT_SIZE);
+        let full_size = tempo_label(TEMPO_FONT_SIZE);
         // A narrower label keeps the centre of the full-size one, so it stays
         // level with the nudge arrows.
-        let center = egui::pos2(x, rect.top() + METER_TEXT_TOP + full_size.size().y / 2.0);
+        let center = egui::pos2(x, rect.top() + TEMPO_VALUE_Y);
         let label = if full_size.size().x <= free_width {
             full_size
         } else {
-            meter_label(METER_FONT_SIZE_WIDE)
+            tempo_label(TEMPO_FONT_SIZE_WIDE)
         };
-        painter.galley(
-            egui::Align2::CENTER_CENTER
-                .anchor_size(center, label.size())
-                .min,
-            label,
-            TEXT,
-        );
+        // The variable font's weight axis is not selectable through egui, so
+        // paint the value twice at a slight offset to embolden it.
+        for dx in [-TEMPO_BOLD_OFFSET, TEMPO_BOLD_OFFSET] {
+            let anchor = egui::Align2::CENTER_CENTER
+                .anchor_size(center + egui::vec2(dx, 0.0), label.size())
+                .min;
+            painter.galley(anchor, label.clone(), TEXT);
+        }
         painter.text(
-            egui::pos2(x, rect.top() + TEMPO_TEXT_TOP),
-            egui::Align2::CENTER_TOP,
-            fmt_bpm(bar.bpm),
-            egui::FontId::proportional(18.0),
-            if playing { TEXT } else { TEXT_WEAK },
+            egui::pos2(x, rect.top() + METER_VALUE_Y),
+            egui::Align2::CENTER_CENTER,
+            bar.meter.label(),
+            egui::FontId::proportional(METER_FONT_SIZE),
+            TEXT,
         );
 
         if beats > 0 {

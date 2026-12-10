@@ -31,8 +31,8 @@ cargo run --release
 - `Space` plays and stops. Playback always starts at the first bar.
 - Click a bar to select it, Shift-click to select a range. The toolbar edits
   the selected bars.
-- Over a bar, the mouse wheel or the arrows change the beats (top) or the tempo
-  (middle). Hold Shift for the note value or steps of 5 BPM.
+- Over a bar, the mouse wheel or the arrows change the tempo (top) or the beats
+  (below it). Hold Shift for steps of 5 BPM or the note value.
 - Click a beat dot to cycle its accent: strong, normal, muted.
 - Double-click a bar to type exact values; right-click it to duplicate or
   delete it.
