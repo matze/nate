@@ -35,6 +35,8 @@ const INSERT_DIVIDER_INSET: f32 = 14.0;
 /// Clear space between the divider and the insert control.
 const INSERT_DIVIDER_CLEARANCE: f32 = 3.0;
 const BAR_SIZE: egui::Vec2 = egui::vec2(132.0, 184.0);
+/// Height of the top bar's single row, and of the transport button in it.
+const TRANSPORT_HEIGHT: f32 = 36.0;
 /// Height of the tempo area at the top of a bar; the wheel edits the tempo
 /// there.
 const TEMPO_ZONE_HEIGHT: f32 = 70.0;
@@ -395,77 +397,71 @@ impl NateApp {
         let devices = &self.devices;
         let save_error = self.save_error.as_deref();
 
-        egui::Sides::new().height(36.0).show(
+        egui::Sides::new().height(TRANSPORT_HEIGHT).show(
             ui,
             |ui| {
-                ui.horizontal(|ui| {
-                    let playing = position.running;
-                    let (label, fill) = if playing {
-                        ("STOP", RED)
-                    } else {
-                        ("PLAY", EMERALD)
-                    };
-                    let play = egui::Button::new(egui::RichText::new(label).strong().color(TEXT))
-                        .min_size(egui::vec2(88.0, 36.0))
-                        .fill(fill);
-                    if ui.add(play).clicked() {
-                        play_clicked = true;
-                    }
+                let playing = position.running;
+                let (label, fill) = if playing {
+                    ("STOP", RED)
+                } else {
+                    ("PLAY", EMERALD)
+                };
+                let play = egui::Button::new(egui::RichText::new(label).strong().color(TEXT))
+                    .min_size(egui::vec2(88.0, TRANSPORT_HEIGHT))
+                    .fill(fill);
+                if ui.add(play).clicked() {
+                    play_clicked = true;
+                }
 
-                    ui.separator();
+                ui.separator();
 
-                    if ui.button("Tap").on_hover_text("T").clicked() {
-                        tap_clicked = true;
-                    }
+                if ui.button("Tap").on_hover_text("T").clicked() {
+                    tap_clicked = true;
+                }
 
-                    ui.separator();
+                ui.separator();
 
-                    ui.label(egui::RichText::new("Meter").weak());
-                    let mut beats = meter.beats;
-                    if ui
-                        .add(egui::DragValue::new(&mut beats).range(1..=MAX_BEATS))
-                        .changed()
-                    {
-                        meter_change = Some(Meter::new(beats, meter.unit));
-                    }
-                    ui.label("/");
-                    let mut unit = meter.unit;
-                    egui::ComboBox::from_id_salt("meter_unit")
-                        .width(54.0)
-                        .selected_text(unit.to_string())
-                        .show_ui(ui, |ui| {
-                            for option in Meter::UNITS {
-                                if ui
-                                    .selectable_value(&mut unit, option, option.to_string())
-                                    .clicked()
-                                {
-                                    meter_change = Some(Meter::new(beats, option));
-                                }
+                ui.label(egui::RichText::new("Meter").weak());
+                let mut beats = meter.beats;
+                if ui
+                    .add(egui::DragValue::new(&mut beats).range(1..=MAX_BEATS))
+                    .changed()
+                {
+                    meter_change = Some(Meter::new(beats, meter.unit));
+                }
+                ui.label("/");
+                let mut unit = meter.unit;
+                egui::ComboBox::from_id_salt("meter_unit")
+                    .width(54.0)
+                    .selected_text(unit.to_string())
+                    .show_ui(ui, |ui| {
+                        for option in Meter::UNITS {
+                            if ui
+                                .selectable_value(&mut unit, option, option.to_string())
+                                .clicked()
+                            {
+                                meter_change = Some(Meter::new(beats, option));
                             }
-                        });
+                        }
+                    });
 
-                    ui.separator();
+                ui.separator();
 
-                    ui.label(egui::RichText::new("Subdiv").weak());
-                    let mut selected_subdivision = subdivision;
-                    egui::ComboBox::from_id_salt("subdivision")
-                        .width(92.0)
-                        .selected_text(subdivision.label())
-                        .show_ui(ui, |ui| {
-                            for option in Subdivision::ALL {
-                                if ui
-                                    .selectable_value(
-                                        &mut selected_subdivision,
-                                        option,
-                                        option.label(),
-                                    )
-                                    .clicked()
-                                {
-                                    subdivision_change = Some(option);
-                                }
+                ui.label(egui::RichText::new("Subdiv").weak());
+                let mut selected_subdivision = subdivision;
+                egui::ComboBox::from_id_salt("subdivision")
+                    .width(92.0)
+                    .selected_text(subdivision.label())
+                    .show_ui(ui, |ui| {
+                        for option in Subdivision::ALL {
+                            if ui
+                                .selectable_value(&mut selected_subdivision, option, option.label())
+                                .clicked()
+                            {
+                                subdivision_change = Some(option);
                             }
-                        });
-                });
+                        }
+                    });
             },
             |ui| {
                 let mut selected_device = device.clone();
