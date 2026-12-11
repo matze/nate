@@ -72,6 +72,7 @@ const TEMPO_VALUE_Y: f32 = 45.0;
 const METER_VALUE_Y: f32 = 92.0;
 const TEMPO_BAND_HEIGHT: f32 = 46.0;
 const METER_BAND_HEIGHT: f32 = 30.0;
+const REPEAT_BAND_HEIGHT: f32 = 28.0;
 /// How long the pointer rests on a gap before the insert control grows.
 const INSERT_HOVER_DELAY: f64 = 0.15;
 /// Duration of the insert gap and control animation.
@@ -1071,10 +1072,15 @@ fn value_band(rect: egui::Rect, zone: BarZone) -> Option<egui::Rect> {
         BarZone::Meter => (METER_VALUE_Y, METER_BAND_HEIGHT),
         BarZone::Dots | BarZone::Repeat => return None,
     };
-    Some(egui::Rect::from_center_size(
-        egui::pos2(rect.center().x, rect.top() + center),
+    Some(band_around(rect, rect.top() + center, height))
+}
+
+/// A band across the bar, short of its edges, centred at `center_y`.
+fn band_around(rect: egui::Rect, center_y: f32, height: f32) -> egui::Rect {
+    egui::Rect::from_center_size(
+        egui::pos2(rect.center().x, center_y),
         egui::vec2(rect.width() - 8.0, height),
-    ))
+    )
 }
 
 /// The up and down arrow hit areas at the right edge of a value band.
@@ -1273,6 +1279,15 @@ fn bar_cell(ui: &mut egui::Ui, bar: &Bar, selection: Selection, state: BarState)
             }
         }
 
+        let repeat_center = repeat_row(rect).center();
+        if hovered_repeat {
+            painter.rect_filled(
+                band_around(rect, repeat_center.y, REPEAT_BAND_HEIGHT),
+                egui::CornerRadius::same(7),
+                ZONE_HOVER,
+            );
+        }
+
         let repeats = bar.repeats.count();
         // The pass comes from the audio thread and can lag a lowered count.
         let label = match state {
@@ -1291,9 +1306,11 @@ fn bar_cell(ui: &mut egui::Ui, bar: &Bar, selection: Selection, state: BarState)
         let galley =
             painter.layout_no_wrap(label, egui::TextStyle::Body.resolve(ui.style()), color);
         let ink = galley.mesh_bounds;
-        let center = repeat_row(rect).center();
         painter.galley(
-            egui::pos2(center.x - ink.center().x, center.y - ink.center().y),
+            egui::pos2(
+                repeat_center.x - ink.center().x,
+                repeat_center.y - ink.center().y,
+            ),
             galley,
             color,
         );
