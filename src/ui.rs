@@ -1221,9 +1221,9 @@ fn bar_cell(ui: &mut egui::Ui, bar: &Bar, selection: Selection, state: BarState)
 
         // The variable font's weight axis is not selectable through egui, so
         // paint the value twice at a slight offset to embolden it.
-        for dx in [-TEMPO_BOLD_OFFSET, TEMPO_BOLD_OFFSET] {
+        for bold_offset in [-TEMPO_BOLD_OFFSET, TEMPO_BOLD_OFFSET] {
             let anchor = egui::Align2::CENTER_CENTER
-                .anchor_size(center + egui::vec2(dx, 0.0), label.size())
+                .anchor_size(center + egui::vec2(bold_offset, 0.0), label.size())
                 .min;
             painter.galley(anchor, label.clone(), TEXT);
         }
@@ -1393,10 +1393,10 @@ fn dot_layout(rect: egui::Rect, beats: usize) -> (f32, f32) {
 
 fn insert_gap(ui: &mut egui::Ui, after: usize, neighbor: egui::Rect) -> egui::Response {
     let id = ui.scope_id().with(("insert_gap", after));
-    let previous_t = ui
+    let previous_open_fraction = ui
         .ctx()
         .data(|data| data.get_temp::<f32>(id.with("width")).unwrap_or(0.0));
-    let open_width = BAR_GAP + INSERT_GAP_GROWTH * previous_t;
+    let open_width = BAR_GAP + INSERT_GAP_GROWTH * previous_open_fraction;
     let hit = ui
         .input(|input| input.pointer.hover_pos())
         .is_some_and(|pos| {
@@ -1424,15 +1424,15 @@ fn insert_gap(ui: &mut egui::Ui, after: usize, neighbor: egui::Rect) -> egui::Re
             .request_repaint_after(Duration::from_secs_f64(waiting));
     }
 
-    let t = ui.ctx().animate_bool_with_time(id, armed, INSERT_ANIM_SECS);
+    let open_fraction = ui.ctx().animate_bool_with_time(id, armed, INSERT_ANIM_SECS);
     ui.ctx()
-        .data_mut(|data| data.insert_temp(id.with("width"), t));
+        .data_mut(|data| data.insert_temp(id.with("width"), open_fraction));
 
-    if (armed && t < 1.0) || (!armed && t > 0.0) {
+    if (armed && open_fraction < 1.0) || (!armed && open_fraction > 0.0) {
         ui.ctx().request_repaint();
     }
 
-    let gap = BAR_GAP + INSERT_GAP_GROWTH * t;
+    let gap = BAR_GAP + INSERT_GAP_GROWTH * open_fraction;
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(gap, neighbor.height()), egui::Sense::click());
     if hit || response.hovered() {
@@ -1445,8 +1445,8 @@ fn insert_gap(ui: &mut egui::Ui, after: usize, neighbor: egui::Rect) -> egui::Re
         let top = rect.top() + INSERT_DIVIDER_INSET;
         let bottom = rect.bottom() - INSERT_DIVIDER_INSET;
 
-        if t > 0.01 {
-            let alpha = (t * 255.0) as u8;
+        if open_fraction > 0.01 {
+            let alpha = (open_fraction * 255.0) as u8;
             let split = radius + INSERT_DIVIDER_CLEARANCE;
             let divider = egui::Stroke::new(
                 1.0,
@@ -1473,7 +1473,7 @@ fn insert_gap(ui: &mut egui::Ui, after: usize, neighbor: egui::Rect) -> egui::Re
                     SURFACE_ACTIVE.r(),
                     SURFACE_ACTIVE.g(),
                     SURFACE_ACTIVE.b(),
-                    (t * 235.0) as u8,
+                    (open_fraction * 235.0) as u8,
                 ),
             );
             painter.circle_stroke(

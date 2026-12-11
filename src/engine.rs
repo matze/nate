@@ -161,7 +161,7 @@ impl Renderer {
 
     pub fn set_project(&mut self, project: Arc<Project>, edit: SequenceEdit) {
         let old_beat_len = self.beat_len;
-        let old_div = self.project.subdivision.divisions();
+        let old_divisions = self.project.subdivision.divisions();
         self.project = project;
         self.bar_idx = edit.remap(self.bar_idx);
 
@@ -170,7 +170,7 @@ impl Renderer {
         }
 
         if self.playing {
-            self.apply_live(old_beat_len, old_div);
+            self.apply_live(old_beat_len, old_divisions);
         } else {
             self.load_bar();
         }
@@ -179,24 +179,24 @@ impl Renderer {
     /// Applies a project edit without waiting for the next bar line. The grid
     /// is re-anchored on the last click that played in the old grid, so the
     /// remaining time in the current beat follows the new tempo.
-    fn apply_live(&mut self, old_beat_len: f64, old_div: u32) {
+    fn apply_live(&mut self, old_beat_len: f64, old_divisions: u32) {
         // Removing the playing bar and all after it continues with the first.
         self.bar_idx %= self.project.bars.len();
         self.beat_len = self.sample_rate as f64 * 60.0 / self.bar().bpm;
         let beats = self.beats();
         let repeats = self.bar().repeats.count();
         self.repeat_idx = self.repeat_idx.min(repeats - 1);
-        let div = self.project.subdivision.divisions();
-        let next_index = self.beat_idx as u64 * old_div as u64 + self.sub_idx as u64;
+        let divisions = self.project.subdivision.divisions();
+        let clicks_played = self.beat_idx as u64 * old_divisions as u64 + self.sub_idx as u64;
 
-        if next_index == 0 {
+        if clicks_played == 0 {
             // No beat has played in this bar yet.
             self.next_event = stream_frame(self.bar_start);
             return;
         }
 
-        let last = next_index - 1;
-        let last_beat = last as f64 / old_div as f64;
+        let last_click = clicks_played - 1;
+        let last_beat = last_click as f64 / old_divisions as f64;
         let last_time = self.bar_start + (last_beat * old_beat_len).round() as i64;
 
         if last_beat >= beats as f64 {
@@ -209,18 +209,18 @@ impl Renderer {
         }
 
         self.bar_start = last_time - (last_beat * self.beat_len).round() as i64;
-        let next = (last_beat * div as f64).floor() as u64 + 1;
+        let next_click = (last_beat * divisions as f64).floor() as u64 + 1;
 
-        if next >= beats as u64 * div as u64 {
+        if next_click >= beats as u64 * divisions as u64 {
             // The bar line is the next event; the render loop ends the bar
             // there and fires the next downbeat.
             self.beat_idx = beats;
             self.sub_idx = 0;
             self.next_event = self.frame_at(beats as f64);
         } else {
-            self.beat_idx = (next / div as u64) as u32;
-            self.sub_idx = (next % div as u64) as u32;
-            self.next_event = self.frame_at(next as f64 / div as f64);
+            self.beat_idx = (next_click / divisions as u64) as u32;
+            self.sub_idx = (next_click % divisions as u64) as u32;
+            self.next_event = self.frame_at(next_click as f64 / divisions as f64);
         }
 
         self.next_event = self.next_event.max(self.frame);
@@ -284,10 +284,10 @@ impl Renderer {
     }
 
     fn advance(&mut self) {
-        let div = self.project.subdivision.divisions();
+        let divisions = self.project.subdivision.divisions();
         self.sub_idx += 1;
 
-        if self.sub_idx >= div {
+        if self.sub_idx >= divisions {
             self.sub_idx = 0;
             self.beat_idx += 1;
         }
@@ -295,7 +295,7 @@ impl Renderer {
         // After the last beat, the next event is the bar line; the render
         // loop ends the bar there, so edits until then still change it.
         let offset = self.beat_idx as f64 * self.beat_len
-            + (self.sub_idx as f64 / div as f64) * self.beat_len;
+            + (self.sub_idx as f64 / divisions as f64) * self.beat_len;
         self.next_event = stream_frame(self.bar_start + offset.round() as i64);
     }
 
@@ -464,11 +464,11 @@ mod tests {
 
     #[test]
     fn four_four_at_120_clicks_on_the_beat() {
-        let mut r = Renderer::new(SR, project(vec![Bar::new(Meter::new(4, 4), 120.0)]));
-        r.play();
-        render_chunks(&mut r, 8 * 24_000);
+        let mut renderer = Renderer::new(SR, project(vec![Bar::new(Meter::new(4, 4), 120.0)]));
+        renderer.play();
+        render_chunks(&mut renderer, 8 * 24_000);
         assert_eq!(
-            events(&r),
+            events(&renderer),
             vec![0, 24_000, 48_000, 72_000, 96_000, 120_000, 144_000, 168_000]
         );
     }
@@ -478,18 +478,18 @@ mod tests {
         let mut first = Bar::new(Meter::new(4, 4), 120.0);
         first.repeats = Repeats::from(2);
         let second = Bar::new(Meter::new(3, 4), 120.0);
-        let mut r = Renderer::new(SR, project(vec![first, second]));
-        r.play();
-        render_chunks(&mut r, 100_000);
+        let mut renderer = Renderer::new(SR, project(vec![first, second]));
+        renderer.play();
+        render_chunks(&mut renderer, 100_000);
 
-        let current = r.position_at(100_000).expect("playing");
+        let current = renderer.position_at(100_000).expect("playing");
         assert_eq!((current.index, current.pass, current.passes), (0, 2, 2));
-        let previous = r.position_at(95_000).expect("playing");
+        let previous = renderer.position_at(95_000).expect("playing");
         assert_eq!((previous.index, previous.pass, previous.passes), (0, 1, 2));
 
-        render_chunks(&mut r, 170_000);
+        render_chunks(&mut renderer, 170_000);
         assert_eq!(
-            events(&r),
+            events(&renderer),
             vec![
                 0, 24_000, 48_000, 72_000, 96_000, 120_000, 144_000, 168_000, 192_000, 216_000,
                 240_000, 264_000
@@ -502,21 +502,21 @@ mod tests {
         let mut first = Bar::new(Meter::new(4, 4), 120.0);
         first.repeats = Repeats::from(3);
         let second = Bar::new(Meter::new(3, 4), 120.0);
-        let mut r = Renderer::new(SR, project(vec![first, second]));
-        r.play();
-        render_chunks(&mut r, 100_000);
+        let mut renderer = Renderer::new(SR, project(vec![first, second]));
+        renderer.play();
+        render_chunks(&mut renderer, 100_000);
 
         let mut shortened = Bar::new(Meter::new(4, 4), 120.0);
         shortened.repeats = Repeats::ONE;
-        r.set_project(
+        renderer.set_project(
             project(vec![shortened, Bar::new(Meter::new(3, 4), 120.0)]),
             SequenceEdit::InPlace,
         );
-        let current = r.position_at(100_000).expect("playing");
+        let current = renderer.position_at(100_000).expect("playing");
         assert_eq!((current.pass, current.passes), (1, 1));
 
-        render_chunks(&mut r, 100_000);
-        let next = r.position_at(200_000).expect("playing");
+        render_chunks(&mut renderer, 100_000);
+        let next = renderer.position_at(200_000).expect("playing");
         assert_eq!((next.index, next.pass, next.passes), (1, 1, 1));
         assert!((next.phase - 8000.0 / 24_000.0).abs() < 1e-4);
     }
@@ -528,9 +528,9 @@ mod tests {
             Bar::new(Meter::new(3, 4), 90.0),
             Bar::new(Meter::new(7, 8), 140.0),
         ];
-        let mut r = Renderer::new(SR, project(bars));
-        r.play();
-        render_chunks(&mut r, 16 * 24_000);
+        let mut renderer = Renderer::new(SR, project(bars));
+        renderer.play();
+        render_chunks(&mut renderer, 16 * 24_000);
         let mut want = vec![
             0, 24_000, 48_000, 72_000, // 4/4 @ 120
             96_000, 128_000, 160_000, // 3/4 @ 90
@@ -540,7 +540,7 @@ mod tests {
         }
         want.push(336_000); // loop back to 4/4 @ 120
         want.push(360_000);
-        assert_eq!(events(&r), want);
+        assert_eq!(events(&renderer), want);
     }
 
     #[test]
@@ -552,11 +552,11 @@ mod tests {
         ] {
             let mut p = (*project(vec![Bar::new(Meter::new(4, 4), 120.0)])).clone();
             p.subdivision = sub;
-            let mut r = Renderer::new(SR, Arc::new(p));
-            r.play();
-            render_chunks(&mut r, 24_000 * 2);
+            let mut renderer = Renderer::new(SR, Arc::new(p));
+            renderer.play();
+            render_chunks(&mut renderer, 24_000 * 2);
             let want: Vec<u64> = (0..(48_000 / step)).map(|k| k * step).collect();
-            assert_eq!(events(&r), want, "{sub:?}");
+            assert_eq!(events(&renderer), want, "{sub:?}");
         }
     }
 
@@ -564,10 +564,10 @@ mod tests {
     fn muted_beats_are_silent_strong_beats_are_loud() {
         let mut bar = Bar::new(Meter::new(4, 4), 120.0);
         bar.accents = vec![Accent::Strong, Accent::Muted, Accent::Normal, Accent::Muted];
-        let mut r = Renderer::new(SR, project(vec![bar]));
-        r.play();
-        let audio = render_chunks(&mut r, 4 * 24_000);
-        assert_eq!(events(&r), vec![0, 48_000]);
+        let mut renderer = Renderer::new(SR, project(vec![bar]));
+        renderer.play();
+        let audio = render_chunks(&mut renderer, 4 * 24_000);
+        assert_eq!(events(&renderer), vec![0, 48_000]);
         let strong = peak(&audio[0..2_000]);
         let normal = peak(&audio[48_000..50_000]);
         assert!(strong > normal * 1.2, "strong {strong} normal {normal}");
@@ -576,19 +576,19 @@ mod tests {
 
     #[test]
     fn tempo_change_applies_to_the_current_beat() {
-        let mut r = Renderer::new(SR, project(vec![Bar::new(Meter::new(4, 4), 120.0)]));
-        r.play();
-        render_chunks(&mut r, 30_000);
-        r.set_project(
+        let mut renderer = Renderer::new(SR, project(vec![Bar::new(Meter::new(4, 4), 120.0)]));
+        renderer.play();
+        render_chunks(&mut renderer, 30_000);
+        renderer.set_project(
             project(vec![Bar::new(Meter::new(4, 4), 240.0)]),
             SequenceEdit::InPlace,
         );
-        let pos = r.position_at(30_000).expect("playing");
+        let pos = renderer.position_at(30_000).expect("playing");
         assert_eq!((pos.index, pos.beat), (0, 1));
         assert!((pos.phase - 0.5).abs() < 1e-4, "phase {}", pos.phase);
-        render_chunks(&mut r, 120_000);
+        render_chunks(&mut renderer, 120_000);
         assert_eq!(
-            events(&r),
+            events(&renderer),
             vec![
                 0, 24_000, 36_000, 48_000, 60_000, 72_000, 84_000, 96_000, 108_000, 120_000,
                 132_000, 144_000
@@ -598,16 +598,16 @@ mod tests {
 
     #[test]
     fn slowing_down_near_the_stream_start_keeps_the_beat() {
-        let mut r = Renderer::new(SR, project(vec![Bar::new(Meter::new(4, 4), 120.0)]));
-        r.play();
-        render_chunks(&mut r, 30_000);
-        r.set_project(
+        let mut renderer = Renderer::new(SR, project(vec![Bar::new(Meter::new(4, 4), 120.0)]));
+        renderer.play();
+        render_chunks(&mut renderer, 30_000);
+        renderer.set_project(
             project(vec![Bar::new(Meter::new(4, 4), 20.0)]),
             SequenceEdit::InPlace,
         );
-        render_chunks(&mut r, 140_000);
-        assert_eq!(events(&r), vec![0, 24_000, 168_000]);
-        let pos = r.position_at(30_000).expect("playing");
+        render_chunks(&mut renderer, 140_000);
+        assert_eq!(events(&renderer), vec![0, 24_000, 168_000]);
+        let pos = renderer.position_at(30_000).expect("playing");
         assert_eq!(pos.beat, 1);
         assert!(
             (pos.phase - 6_000.0 / 144_000.0).abs() < 1e-4,
@@ -618,16 +618,16 @@ mod tests {
 
     #[test]
     fn meter_shrink_applies_to_the_current_bar() {
-        let mut r = Renderer::new(SR, project(vec![Bar::new(Meter::new(4, 4), 120.0)]));
-        r.play();
-        render_chunks(&mut r, 30_000);
-        r.set_project(
+        let mut renderer = Renderer::new(SR, project(vec![Bar::new(Meter::new(4, 4), 120.0)]));
+        renderer.play();
+        render_chunks(&mut renderer, 30_000);
+        renderer.set_project(
             project(vec![Bar::new(Meter::new(2, 4), 120.0)]),
             SequenceEdit::InPlace,
         );
-        render_chunks(&mut r, 200_000);
+        render_chunks(&mut renderer, 200_000);
         assert_eq!(
-            events(&r),
+            events(&renderer),
             vec![
                 0, 24_000, 48_000, 72_000, 96_000, 120_000, 144_000, 168_000, 192_000, 216_000
             ]
@@ -640,32 +640,32 @@ mod tests {
             Bar::new(Meter::new(4, 4), 120.0),
             Bar::new(Meter::new(3, 4), 60.0),
         ];
-        let mut r = Renderer::new(SR, project(bars));
-        r.play();
-        render_chunks(&mut r, 50_000);
-        r.set_project(
+        let mut renderer = Renderer::new(SR, project(bars));
+        renderer.play();
+        render_chunks(&mut renderer, 50_000);
+        renderer.set_project(
             project(vec![
                 Bar::new(Meter::new(2, 4), 120.0),
                 Bar::new(Meter::new(3, 4), 60.0),
             ]),
             SequenceEdit::InPlace,
         );
-        render_chunks(&mut r, 1_000);
-        assert_eq!(r.events.last(), Some(&(50_000, ClickClass::Strong)));
-        assert_eq!(r.position_at(50_500).map(|bar| bar.index), Some(1));
+        render_chunks(&mut renderer, 1_000);
+        assert_eq!(renderer.events.last(), Some(&(50_000, ClickClass::Strong)));
+        assert_eq!(renderer.position_at(50_500).map(|bar| bar.index), Some(1));
     }
 
     #[test]
     fn meter_grow_applies_to_the_current_bar() {
-        let mut r = Renderer::new(SR, project(vec![Bar::new(Meter::new(4, 4), 120.0)]));
-        r.play();
-        render_chunks(&mut r, 30_000);
-        r.set_project(
+        let mut renderer = Renderer::new(SR, project(vec![Bar::new(Meter::new(4, 4), 120.0)]));
+        renderer.play();
+        render_chunks(&mut renderer, 30_000);
+        renderer.set_project(
             project(vec![Bar::new(Meter::new(6, 4), 120.0)]),
             SequenceEdit::InPlace,
         );
-        render_chunks(&mut r, 70_000);
-        let pos = r.position_at(100_000).expect("playing");
+        render_chunks(&mut renderer, 70_000);
+        let pos = renderer.position_at(100_000).expect("playing");
         assert_eq!((pos.index, pos.beat), (0, 4));
     }
 
@@ -673,31 +673,31 @@ mod tests {
     fn subdivision_change_applies_to_the_current_beat() {
         let mut off = (*project(vec![Bar::new(Meter::new(4, 4), 120.0)])).clone();
         off.subdivision = Subdivision::Off;
-        let mut r = Renderer::new(SR, Arc::new(off));
-        r.play();
-        render_chunks(&mut r, 30_000);
+        let mut renderer = Renderer::new(SR, Arc::new(off));
+        renderer.play();
+        render_chunks(&mut renderer, 30_000);
         let mut eighth = (*project(vec![Bar::new(Meter::new(4, 4), 120.0)])).clone();
         eighth.subdivision = Subdivision::Eighth;
-        r.set_project(Arc::new(eighth), SequenceEdit::InPlace);
-        render_chunks(&mut r, 70_000);
+        renderer.set_project(Arc::new(eighth), SequenceEdit::InPlace);
+        render_chunks(&mut renderer, 70_000);
         assert_eq!(
-            events(&r),
+            events(&renderer),
             vec![0, 24_000, 36_000, 48_000, 60_000, 72_000, 84_000, 96_000]
         );
     }
 
     #[test]
     fn tempo_change_in_the_last_beat_moves_the_bar_line() {
-        let mut r = Renderer::new(SR, project(vec![Bar::new(Meter::new(4, 4), 120.0)]));
-        r.play();
-        render_chunks(&mut r, 80_000);
-        r.set_project(
+        let mut renderer = Renderer::new(SR, project(vec![Bar::new(Meter::new(4, 4), 120.0)]));
+        renderer.play();
+        render_chunks(&mut renderer, 80_000);
+        renderer.set_project(
             project(vec![Bar::new(Meter::new(4, 4), 240.0)]),
             SequenceEdit::InPlace,
         );
-        render_chunks(&mut r, 30_000);
+        render_chunks(&mut renderer, 30_000);
         assert_eq!(
-            events(&r),
+            events(&renderer),
             vec![0, 24_000, 48_000, 72_000, 84_000, 96_000, 108_000]
         );
     }
@@ -708,13 +708,13 @@ mod tests {
             let mut first = Bar::new(Meter::new(4, 4), 120.0);
             first.repeats = Repeats::from(before);
             let second = Bar::new(Meter::new(3, 4), 120.0);
-            let mut r = Renderer::new(SR, project(vec![first.clone(), second.clone()]));
-            r.play();
-            render_chunks(&mut r, 80_000);
+            let mut renderer = Renderer::new(SR, project(vec![first.clone(), second.clone()]));
+            renderer.play();
+            render_chunks(&mut renderer, 80_000);
             first.repeats = Repeats::from(after);
-            r.set_project(project(vec![first, second]), SequenceEdit::InPlace);
-            render_chunks(&mut r, 20_000);
-            r.position_at(100_000).map(|bar| bar.index)
+            renderer.set_project(project(vec![first, second]), SequenceEdit::InPlace);
+            render_chunks(&mut renderer, 20_000);
+            renderer.position_at(100_000).map(|bar| bar.index)
         };
         assert_eq!(next_bar_after(2, 1), Some(1));
         assert_eq!(next_bar_after(1, 2), Some(0));
@@ -738,11 +738,11 @@ mod tests {
                 SequenceEdit::InPlace => {}
             }
 
-            let mut r = Renderer::new(SR, project(bars()));
-            r.play();
-            render_chunks(&mut r, 230_000);
-            r.set_project(project(edited), edit);
-            r.position_at(230_000).map(|bar| bar.index)
+            let mut renderer = Renderer::new(SR, project(bars()));
+            renderer.play();
+            render_chunks(&mut renderer, 230_000);
+            renderer.set_project(project(edited), edit);
+            renderer.position_at(230_000).map(|bar| bar.index)
         };
         assert_eq!(playing_bar_after(SequenceEdit::Inserted(1)), Some(3));
         assert_eq!(playing_bar_after(SequenceEdit::Inserted(3)), Some(2));
@@ -753,22 +753,22 @@ mod tests {
 
     #[test]
     fn stop_lets_the_current_click_ring_out() {
-        let mut r = Renderer::new(SR, project(vec![Bar::new(Meter::new(4, 4), 120.0)]));
-        r.play();
-        render_chunks(&mut r, 256);
-        r.stop();
-        let tail = render_chunks(&mut r, 4_000);
+        let mut renderer = Renderer::new(SR, project(vec![Bar::new(Meter::new(4, 4), 120.0)]));
+        renderer.play();
+        render_chunks(&mut renderer, 256);
+        renderer.stop();
+        let tail = render_chunks(&mut renderer, 4_000);
         assert!(peak(&tail[..256]) > 0.01);
         assert!(peak(&tail[3_000..]) < 1e-6);
-        assert_eq!(events(&r), vec![0]);
+        assert_eq!(events(&renderer), vec![0]);
     }
 
     #[test]
     fn phase_follows_the_beat() {
-        let mut r = Renderer::new(SR, project(vec![Bar::new(Meter::new(4, 4), 120.0)]));
-        r.play();
-        render_chunks(&mut r, 30_000);
-        let pos = r.position_at(30_000).expect("playing");
+        let mut renderer = Renderer::new(SR, project(vec![Bar::new(Meter::new(4, 4), 120.0)]));
+        renderer.play();
+        render_chunks(&mut renderer, 30_000);
+        let pos = renderer.position_at(30_000).expect("playing");
         assert_eq!(pos.index, 0);
         assert_eq!(pos.beat, 1);
         assert!((pos.phase - 0.25).abs() < 1e-4, "phase {}", pos.phase);
@@ -776,14 +776,14 @@ mod tests {
 
     #[test]
     fn delayed_position_maps_to_the_previous_bar() {
-        let mut r = Renderer::new(SR, project(vec![Bar::new(Meter::new(4, 4), 120.0)]));
-        r.play();
-        render_chunks(&mut r, 100_000);
-        let old = r.position_at(95_000).expect("playing");
+        let mut renderer = Renderer::new(SR, project(vec![Bar::new(Meter::new(4, 4), 120.0)]));
+        renderer.play();
+        render_chunks(&mut renderer, 100_000);
+        let old = renderer.position_at(95_000).expect("playing");
         assert_eq!(old.index, 0);
         assert_eq!(old.beat, 3);
         assert!((old.phase - (95_000.0 - 72_000.0) / 24_000.0).abs() < 1e-4);
-        let now = r.position_at(100_000).expect("playing");
+        let now = renderer.position_at(100_000).expect("playing");
         assert_eq!(now.index, 0);
         assert_eq!(now.beat, 0);
     }
