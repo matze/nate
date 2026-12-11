@@ -260,9 +260,8 @@ impl Renderer {
             self.sub_idx = 0;
             self.beat_idx += 1;
         }
-        if self.beat_idx >= self.beats() {
-            self.end_bar();
-        }
+        // After the last beat, the next event is the bar line; the render
+        // loop ends the bar there, so edits until then still change it.
         let offset = self.beat_idx as f64 * self.beat_len
             + (self.sub_idx as f64 / div as f64) * self.beat_len;
         self.next_event = self.bar_start + offset.round() as u64;
@@ -600,6 +599,37 @@ mod tests {
             events(&r),
             vec![0, 24_000, 36_000, 48_000, 60_000, 72_000, 84_000, 96_000]
         );
+    }
+
+    #[test]
+    fn tempo_change_in_the_last_beat_moves_the_bar_line() {
+        let mut r = Renderer::new(SR, project(vec![Bar::new(Meter::new(4, 4), 120.0)]));
+        r.play();
+        render_chunks(&mut r, 80_000);
+        r.set_project(project(vec![Bar::new(Meter::new(4, 4), 240.0)]));
+        render_chunks(&mut r, 30_000);
+        assert_eq!(
+            events(&r),
+            vec![0, 24_000, 48_000, 72_000, 84_000, 96_000, 108_000]
+        );
+    }
+
+    #[test]
+    fn repeat_changes_in_the_last_beat_decide_the_bar_line() {
+        let next_bar_after = |before: u16, after: u16| {
+            let mut first = Bar::new(Meter::new(4, 4), 120.0);
+            first.repeats = before;
+            let second = Bar::new(Meter::new(3, 4), 120.0);
+            let mut r = Renderer::new(SR, project(vec![first.clone(), second.clone()]));
+            r.play();
+            render_chunks(&mut r, 80_000);
+            first.repeats = after;
+            r.set_project(project(vec![first, second]));
+            render_chunks(&mut r, 20_000);
+            r.position_at(100_000).bar
+        };
+        assert_eq!(next_bar_after(2, 1), Some(1));
+        assert_eq!(next_bar_after(1, 2), Some(0));
     }
 
     #[test]
