@@ -182,6 +182,14 @@ pub struct NateApp {
     hover: Option<Hover>,
     /// The bar inserted last and when, so it can slide in.
     appearing: Option<(usize, Instant)>,
+    shortcut_sheet: Sheet,
+}
+
+/// Whether the shortcut sheet is shown.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sheet {
+    Open,
+    Closed,
 }
 
 impl NateApp {
@@ -215,6 +223,7 @@ impl NateApp {
             wheel_guard: None,
             hover: None,
             appearing: None,
+            shortcut_sheet: Sheet::Closed,
             // winit's X11 backend can report one wheel notch as both a button
             // press and release. Wayland delivers discrete axis events, one per
             // notch, so debouncing there would swallow fast scrolling. winit
@@ -348,22 +357,42 @@ impl NateApp {
         if ctx.egui_wants_keyboard_input() {
             return;
         }
-        let (space, left, right, up, down, shift, tap, add, delete, escape, save) =
-            ctx.input(|input| {
-                (
-                    input.key_pressed(egui::Key::Space),
-                    input.key_pressed(egui::Key::ArrowLeft),
-                    input.key_pressed(egui::Key::ArrowRight),
-                    input.key_pressed(egui::Key::ArrowUp),
-                    input.key_pressed(egui::Key::ArrowDown),
-                    input.modifiers.shift,
-                    !input.modifiers.command && input.key_pressed(egui::Key::T),
-                    !input.modifiers.command && input.key_pressed(egui::Key::A),
-                    input.key_pressed(egui::Key::Delete) || input.key_pressed(egui::Key::Backspace),
-                    input.key_pressed(egui::Key::Escape),
-                    input.modifiers.command && input.key_pressed(egui::Key::S),
-                )
-            });
+
+        let (help, escape) = ctx.input(|input| {
+            (
+                input.key_pressed(egui::Key::Questionmark) || input.key_pressed(egui::Key::F1),
+                input.key_pressed(egui::Key::Escape),
+            )
+        });
+
+        // The open sheet takes the keyboard; Escape or the help key closes it.
+        if self.shortcut_sheet == Sheet::Open {
+            if help || escape {
+                self.shortcut_sheet = Sheet::Closed;
+            }
+
+            return;
+        }
+
+        if help {
+            self.shortcut_sheet = Sheet::Open;
+            return;
+        }
+
+        let (space, left, right, up, down, shift, tap, add, delete, save) = ctx.input(|input| {
+            (
+                input.key_pressed(egui::Key::Space),
+                input.key_pressed(egui::Key::ArrowLeft),
+                input.key_pressed(egui::Key::ArrowRight),
+                input.key_pressed(egui::Key::ArrowUp),
+                input.key_pressed(egui::Key::ArrowDown),
+                input.modifiers.shift,
+                !input.modifiers.command && input.key_pressed(egui::Key::T),
+                !input.modifiers.command && input.key_pressed(egui::Key::A),
+                input.key_pressed(egui::Key::Delete) || input.key_pressed(egui::Key::Backspace),
+                input.modifiers.command && input.key_pressed(egui::Key::S),
+            )
+        });
 
         if save {
             self.save();
@@ -844,6 +873,44 @@ impl NateApp {
         self.touch(SequenceEdit::Inserted(self.selected));
     }
 
+    fn shortcut_sheet(&mut self, ctx: &egui::Context) {
+        if self.shortcut_sheet == Sheet::Closed {
+            return;
+        }
+
+        let modal = egui::Modal::new(egui::Id::unique("shortcut_sheet"))
+            .frame(
+                egui::Frame::popup(&ctx.global_style())
+                    .fill(PANEL)
+                    .inner_margin(egui::Margin::same(20)),
+            )
+            .show(ctx, |ui| {
+                ui.heading("Keyboard shortcuts");
+                ui.add_space(12.0);
+
+                for (title, shortcuts) in SHORTCUTS {
+                    ui.label(egui::RichText::new(title).small().color(TEXT_WEAK));
+                    ui.add_space(4.0);
+                    egui::Grid::new(title)
+                        .num_columns(2)
+                        .spacing(egui::vec2(16.0, 6.0))
+                        .min_col_width(96.0)
+                        .show(ui, |ui| {
+                            for (keys, action) in shortcuts {
+                                keycap(ui, keys);
+                                ui.label(*action);
+                                ui.end_row();
+                            }
+                        });
+                    ui.add_space(14.0);
+                }
+            });
+
+        if modal.should_close() {
+            self.shortcut_sheet = Sheet::Closed;
+        }
+    }
+
     fn bar_editor(&mut self, ctx: &egui::Context) {
         let Some((index, pos)) = self.editing_bar else {
             return;
@@ -953,7 +1020,11 @@ impl eframe::App for NateApp {
         // Drawn before the bars, so the hint uses the previous frame's hover.
         egui::Panel::bottom("hints")
             .frame(egui::Frame::new().inner_margin(PANEL_MARGIN).fill(PANEL))
-            .show(root, |ui| hints(ui, self.hover));
+            .show(root, |ui| {
+                if hints(ui, self.hover).clicked() {
+                    self.shortcut_sheet = Sheet::Open;
+                }
+            });
 
         egui::CentralPanel::default()
             .frame(egui::Frame::new().inner_margin(PANEL_MARGIN).fill(PANEL))
@@ -962,6 +1033,7 @@ impl eframe::App for NateApp {
             });
 
         self.bar_editor(&ctx);
+        self.shortcut_sheet(&ctx);
 
         if self
             .dirty_since
@@ -981,46 +1053,64 @@ impl eframe::App for NateApp {
     }
 }
 
-/// Keyboard shortcuts as (keys, action), one row per group.
-const SHORTCUTS: [&[(&str, &str)]; 2] = [
-    &[
-        ("Space", "Play or stop"),
-        ("Esc", "Stop"),
-        ("T", "Tap"),
-        ("↑ ↓", "BPM"),
-        ("Shift ↑ ↓", "BPM ±5"),
-    ],
-    &[
-        ("← →", "Select"),
-        ("Shift ← →", "Extend selection"),
-        ("A", "Add"),
-        ("Del", "Delete"),
-        ("Ctrl S", "Save"),
-    ],
+/// Keyboard shortcuts for the shortcut sheet, as titled groups of
+/// (keys, action).
+const SHORTCUTS: [(&str, &[(&str, &str)]); 4] = [
+    (
+        "Playback",
+        &[
+            ("Space", "Play or stop"),
+            ("Esc", "Stop"),
+            ("T", "Tap the tempo"),
+        ],
+    ),
+    (
+        "Tempo of the selection",
+        &[("↑ ↓", "BPM ±1"), ("Shift ↑ ↓", "BPM ±5")],
+    ),
+    (
+        "Bars",
+        &[
+            ("← →", "Select"),
+            ("Shift ← →", "Extend selection"),
+            ("A", "Add a copy after the selection"),
+            ("Del", "Delete the selection"),
+        ],
+    ),
+    ("General", &[("Ctrl S", "Save"), ("? or F1", "Shortcuts")]),
 ];
 
-fn hints(ui: &mut egui::Ui, hover: Option<Hover>) {
-    ui.label(hover_hint(hover));
-    ui.add_space(8.0);
+/// Shows the hint line and the entry to the shortcut sheet, and returns the
+/// entry's response.
+fn hints(ui: &mut egui::Ui, hover: Option<Hover>) -> egui::Response {
+    ui.horizontal(|ui| {
+        ui.label(hover_hint(hover));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let label = ui.add(
+                egui::Button::new(egui::RichText::new("Shortcuts").color(TEXT_WEAK)).frame(false),
+            );
+            let key = keycap(ui, "?").interact(egui::Sense::click());
+            let entry = label | key;
 
-    for group in SHORTCUTS {
-        ui.horizontal(|ui| {
-            for (keys, action) in group {
-                keycap(ui, keys);
-                ui.label(egui::RichText::new(*action).color(TEXT_WEAK));
-                ui.add_space(8.0);
+            if entry.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
-        });
-    }
+
+            entry
+        })
+        .inner
+    })
+    .inner
 }
 
-fn keycap(ui: &mut egui::Ui, keys: &str) {
+fn keycap(ui: &mut egui::Ui, keys: &str) -> egui::Response {
     egui::Frame::new()
         .fill(SURFACE)
         .stroke(egui::Stroke::new(1.0, BORDER))
         .corner_radius(egui::CornerRadius::same(4))
         .inner_margin(egui::Margin::symmetric(6, 1))
-        .show(ui, |ui| ui.label(egui::RichText::new(keys).color(TEXT)));
+        .show(ui, |ui| ui.label(egui::RichText::new(keys).color(TEXT)))
+        .response
 }
 
 fn wheel_steps(input: &egui::InputState, cap_one: bool) -> i32 {

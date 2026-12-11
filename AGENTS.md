@@ -51,7 +51,7 @@ directories for test runs. Never persist selection or playback state.
   the `CentralPanel` last.
 - Use the type scale from `apply_theme`, the palette and geometry constants at
   the top of `ui.rs`, and no middots in user-facing strings.
-- Keep the `SHORTCUTS` keycap row and `hover_hint` in sync with the behaviour
+- Keep the `SHORTCUTS` sheet and `hover_hint` in sync with the behaviour
   they describe.
 - `dedupe_wheel` works around X11 reporting one wheel notch twice. Keep it off
   on Wayland. X11 results do not show Wayland wheel behaviour.

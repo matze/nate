@@ -38,7 +38,8 @@ cargo run --release
   delete it.
 - `T` taps the tempo. `A` adds a bar, `Del` deletes the selection.
 
-The line above the shortcuts explains whatever the pointer is over.
+The line at the bottom explains whatever the pointer is over. `?` or `F1`
+lists all keyboard shortcuts.
 
 The sequence is saved automatically to `$XDG_STATE_HOME/nate/session.json`
 and the output device to `$XDG_CONFIG_HOME/nate/config.json`.
