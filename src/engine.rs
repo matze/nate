@@ -210,6 +210,7 @@ impl Renderer {
 
         self.bar_start = last_time - (last_beat * self.beat_len).round() as i64;
         let next = (last_beat * div as f64).floor() as u64 + 1;
+
         if next >= beats as u64 * div as u64 {
             // The bar line is the next event; the render loop ends the bar
             // there and fires the next downbeat.
@@ -221,6 +222,7 @@ impl Renderer {
             self.sub_idx = (next % div as u64) as u32;
             self.next_event = self.frame_at(next as f64 / div as f64);
         }
+
         self.next_event = self.next_event.max(self.frame);
     }
 
@@ -284,10 +286,12 @@ impl Renderer {
     fn advance(&mut self) {
         let div = self.project.subdivision.divisions();
         self.sub_idx += 1;
+
         if self.sub_idx >= div {
             self.sub_idx = 0;
             self.beat_idx += 1;
         }
+
         // After the last beat, the next event is the bar line; the render
         // loop ends the bar there, so edits until then still change it.
         let offset = self.beat_idx as f64 * self.beat_len
@@ -310,12 +314,14 @@ impl Renderer {
         self.bar_start += bar_len;
         self.beat_idx = 0;
         self.sub_idx = 0;
+
         if self.repeat_idx + 1 < repeats {
             self.repeat_idx += 1;
         } else {
             self.repeat_idx = 0;
             self.bar_idx = (self.bar_idx + 1) % self.project.bars.len();
         }
+
         self.load_bar();
     }
 
@@ -328,6 +334,7 @@ impl Renderer {
                     self.end_bar();
                     continue;
                 }
+
                 if let Some(class) = self.class_for_event() {
                     self.active.push(ActiveClick {
                         class,
@@ -336,6 +343,7 @@ impl Renderer {
                     #[cfg(test)]
                     self.events.push((self.frame, class));
                 }
+
                 self.advance();
             }
 

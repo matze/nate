@@ -482,9 +482,11 @@ impl NateApp {
                             }
                         }
                     });
+
                 if selected_device != device {
                     device_change = Some(selected_device);
                 }
+
                 ui.label(egui::RichText::new("device").weak());
 
                 if let Some(error) = error {
@@ -497,6 +499,7 @@ impl NateApp {
                     )
                     .on_hover_text(text);
                 }
+
                 if let Some(error) = save_error {
                     ui.add(
                         egui::Label::new(
@@ -1215,6 +1218,7 @@ fn bar_cell(ui: &mut egui::Ui, bar: &Bar, selection: Selection, state: BarState)
         } else {
             tempo_label(TEMPO_FONT_SIZE_WIDE)
         };
+
         // The variable font's weight axis is not selectable through egui, so
         // paint the value twice at a slight offset to embolden it.
         for dx in [-TEMPO_BOLD_OFFSET, TEMPO_BOLD_OFFSET] {
@@ -1223,6 +1227,7 @@ fn bar_cell(ui: &mut egui::Ui, bar: &Bar, selection: Selection, state: BarState)
                 .min;
             painter.galley(anchor, label.clone(), TEXT);
         }
+
         painter.text(
             egui::pos2(x, rect.top() + METER_VALUE_Y),
             egui::Align2::CENTER_CENTER,
@@ -1422,9 +1427,11 @@ fn insert_gap(ui: &mut egui::Ui, after: usize, neighbor: egui::Rect) -> egui::Re
     let t = ui.ctx().animate_bool_with_time(id, armed, INSERT_ANIM_SECS);
     ui.ctx()
         .data_mut(|data| data.insert_temp(id.with("width"), t));
+
     if (armed && t < 1.0) || (!armed && t > 0.0) {
         ui.ctx().request_repaint();
     }
+
     let gap = BAR_GAP + INSERT_GAP_GROWTH * t;
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(gap, neighbor.height()), egui::Sense::click());
@@ -1437,6 +1444,7 @@ fn insert_gap(ui: &mut egui::Ui, after: usize, neighbor: egui::Rect) -> egui::Re
         let radius = INSERT_RADIUS;
         let top = rect.top() + INSERT_DIVIDER_INSET;
         let bottom = rect.bottom() - INSERT_DIVIDER_INSET;
+
         if t > 0.01 {
             let alpha = (t * 255.0) as u8;
             let split = radius + INSERT_DIVIDER_CLEARANCE;
