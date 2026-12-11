@@ -111,7 +111,7 @@ struct ActiveClick {
 }
 
 struct PrevBar {
-    start: u64,
+    start: i64,
     idx: usize,
     beat_len: f64,
     beats: u32,
@@ -128,7 +128,10 @@ pub struct Renderer {
     repeat_idx: u32,
     beat_idx: u32,
     sub_idx: u32,
-    bar_start: u64,
+    /// First frame of the current bar. A slower tempo re-anchors the bar on
+    /// its last click, which can put its start before the stream's first
+    /// frame, so it is signed.
+    bar_start: i64,
     beat_len: f64,
     prev_bar: Option<PrevBar>,
     next_event: u64,
@@ -198,36 +201,35 @@ impl Renderer {
 
         if next_index == 0 {
             // No beat has played in this bar yet.
-            self.next_event = self.bar_start;
+            self.next_event = stream_frame(self.bar_start);
             return;
         }
 
         let last = next_index - 1;
         let last_beat = last as f64 / old_div as f64;
-        let last_time = self.bar_start + (last_beat * old_beat_len).round() as u64;
+        let last_time = self.bar_start + (last_beat * old_beat_len).round() as i64;
 
         if last_beat >= beats as f64 {
             // The new meter ends this bar before the current position, so the
             // next bar starts now.
             self.end_bar();
-            self.bar_start = self.frame;
+            self.bar_start = self.frame as i64;
             self.next_event = self.frame;
             return;
         }
 
-        self.bar_start = last_time.saturating_sub((last_beat * self.beat_len).round() as u64);
+        self.bar_start = last_time - (last_beat * self.beat_len).round() as i64;
         let next = (last_beat * div as f64).floor() as u64 + 1;
         if next >= beats as u64 * div as u64 {
             // The bar line is the next event; the render loop ends the bar
             // there and fires the next downbeat.
             self.beat_idx = beats;
             self.sub_idx = 0;
-            self.next_event = self.bar_start + (beats as f64 * self.beat_len).round() as u64;
+            self.next_event = self.frame_at(beats as f64);
         } else {
             self.beat_idx = (next / div as u64) as u32;
             self.sub_idx = (next % div as u64) as u32;
-            self.next_event =
-                self.bar_start + ((next as f64 / div as f64) * self.beat_len).round() as u64;
+            self.next_event = self.frame_at(next as f64 / div as f64);
         }
         self.next_event = self.next_event.max(self.frame);
     }
@@ -241,10 +243,10 @@ impl Renderer {
         self.repeat_idx = 0;
         self.beat_idx = 0;
         self.sub_idx = 0;
-        self.bar_start = self.frame;
+        self.bar_start = self.frame as i64;
         self.prev_bar = None;
         self.load_bar();
-        self.next_event = self.bar_start;
+        self.next_event = self.frame;
     }
 
     pub fn stop(&mut self) {
@@ -257,6 +259,11 @@ impl Renderer {
 
     fn beats(&self) -> u32 {
         self.bar().meter.beats as u32
+    }
+
+    /// The stream frame `beats` beats after the start of the current bar.
+    fn frame_at(&self, beats: f64) -> u64 {
+        stream_frame(self.bar_start + (beats * self.beat_len).round() as i64)
     }
 
     fn load_bar(&mut self) {
@@ -295,13 +302,13 @@ impl Renderer {
         // loop ends the bar there, so edits until then still change it.
         let offset = self.beat_idx as f64 * self.beat_len
             + (self.sub_idx as f64 / div as f64) * self.beat_len;
-        self.next_event = self.bar_start + offset.round() as u64;
+        self.next_event = stream_frame(self.bar_start + offset.round() as i64);
     }
 
     fn end_bar(&mut self) {
         let beats = self.beats();
         let repeats = u32::from(self.bar().repeats.max(1));
-        let bar_len = (beats as f64 * self.beat_len).round() as u64;
+        let bar_len = (beats as f64 * self.beat_len).round() as i64;
         self.prev_bar = Some(PrevBar {
             start: self.bar_start,
             idx: self.bar_idx,
@@ -367,8 +374,8 @@ impl Renderer {
             return Position::stopped();
         }
         if let Some(prev) = &self.prev_bar
-            && frame < self.bar_start
-            && frame >= prev.start
+            && (frame as i64) < self.bar_start
+            && frame as i64 >= prev.start
         {
             return position_in(
                 prev.start,
@@ -392,8 +399,13 @@ impl Renderer {
     }
 }
 
+/// Clamps a frame computed from a bar start to the stream, which begins at 0.
+fn stream_frame(frame: i64) -> u64 {
+    u64::try_from(frame).unwrap_or(0)
+}
+
 fn position_in(
-    start: u64,
+    start: i64,
     beat_len: f64,
     beats: u32,
     bar_idx: usize,
@@ -401,7 +413,7 @@ fn position_in(
     repeats: u32,
     frame: u64,
 ) -> Position {
-    let rel = frame.saturating_sub(start) as f64;
+    let rel = (frame as i64 - start).max(0) as f64;
     let pos = if beat_len > 0.0 { rel / beat_len } else { 0.0 };
     let beat = (pos.floor() as u32).min(beats.saturating_sub(1));
     Position {
@@ -592,6 +604,26 @@ mod tests {
                 0, 24_000, 36_000, 48_000, 60_000, 72_000, 84_000, 96_000, 108_000, 120_000,
                 132_000, 144_000
             ]
+        );
+    }
+
+    #[test]
+    fn slowing_down_near_the_stream_start_keeps_the_beat() {
+        let mut r = Renderer::new(SR, project(vec![Bar::new(Meter::new(4, 4), 120.0)]));
+        r.play();
+        render_chunks(&mut r, 30_000);
+        r.set_project(
+            project(vec![Bar::new(Meter::new(4, 4), 20.0)]),
+            SequenceEdit::InPlace,
+        );
+        render_chunks(&mut r, 140_000);
+        assert_eq!(events(&r), vec![0, 24_000, 168_000]);
+        let pos = r.position_at(30_000);
+        assert_eq!(pos.beat, 1);
+        assert!(
+            (pos.phase - 6_000.0 / 144_000.0).abs() < 1e-4,
+            "phase {}",
+            pos.phase
         );
     }
 
