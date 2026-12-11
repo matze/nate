@@ -605,25 +605,20 @@ impl NateApp {
 
                             let bar = &self.project.bars[index];
                             let selected = index >= lo && index <= hi;
-                            let current_beat = if playing_bar == Some(index) {
-                                position.map(|bar| bar.beat)
+                            let selection = if selected {
+                                Selection::Selected
                             } else {
-                                None
+                                Selection::Unselected
                             };
-                            let current_repeat = if playing_bar == Some(index) {
-                                position.map(|bar| bar.pass)
-                            } else {
-                                None
+                            let state = match position {
+                                Some(playing) if playing.index == index => BarState::Playing {
+                                    beat: playing.beat,
+                                    pass: playing.pass,
+                                },
+                                _ if next_bar == Some(index) => BarState::Next,
+                                _ => BarState::Idle,
                             };
-                            let cell = bar_cell(
-                                ui,
-                                bar,
-                                selected,
-                                playing_bar == Some(index),
-                                next_bar == Some(index),
-                                current_beat,
-                                current_repeat,
-                            );
+                            let cell = bar_cell(ui, bar, selection, state);
                             let response = cell.response;
                             hover = hover.or(cell.hover);
                             let handled_click = cell.accent.is_some() || cell.nudge.is_some();
@@ -1122,15 +1117,27 @@ fn fmt_bpm(bpm: f64) -> String {
     }
 }
 
-fn bar_cell(
-    ui: &mut egui::Ui,
-    bar: &Bar,
-    selected: bool,
-    playing: bool,
-    next: bool,
-    current_beat: Option<u32>,
-    current_repeat: Option<u32>,
-) -> BarCell {
+/// Whether a bar is in the selection.
+#[derive(Clone, Copy)]
+enum Selection {
+    Selected,
+    Unselected,
+}
+
+/// A bar's part in playback.
+#[derive(Clone, Copy)]
+enum BarState {
+    Idle,
+    /// Plays after the current bar.
+    Next,
+    /// Plays now, at this beat and one-based pass.
+    Playing {
+        beat: u32,
+        pass: u32,
+    },
+}
+
+fn bar_cell(ui: &mut egui::Ui, bar: &Bar, selection: Selection, state: BarState) -> BarCell {
     let (rect, response) = ui.allocate_exact_size(BAR_SIZE, egui::Sense::click());
     let beats = bar.accents.len();
     let hover_pos = response.hover_pos();
@@ -1161,13 +1168,18 @@ fn bar_cell(
     }
 
     if ui.is_rect_visible(rect) {
-        let fill = if selected { SURFACE_HOVER } else { SURFACE };
-        let stroke = if playing {
-            egui::Stroke::new(2.0, GOLD)
-        } else if next {
-            egui::Stroke::new(2.0, EMERALD)
-        } else {
-            egui::Stroke::new(1.0, BORDER)
+        let fill = match selection {
+            Selection::Selected => SURFACE_HOVER,
+            Selection::Unselected => SURFACE,
+        };
+        let stroke = match state {
+            BarState::Playing { .. } => egui::Stroke::new(2.0, GOLD),
+            BarState::Next => egui::Stroke::new(2.0, EMERALD),
+            BarState::Idle => egui::Stroke::new(1.0, BORDER),
+        };
+        let playing_beat = match state {
+            BarState::Playing { beat, .. } => Some(beat),
+            BarState::Next | BarState::Idle => None,
         };
 
         let painter = ui.painter();
@@ -1226,14 +1238,18 @@ fn bar_cell(
         if beats > 0 {
             let (start, spacing) = dot_layout(rect, beats);
             let y = dot_row_y(rect);
-            let normal_dot = if playing { TEXT } else { TEXT_WEAK };
+            let normal_dot = if playing_beat.is_some() {
+                TEXT
+            } else {
+                TEXT_WEAK
+            };
             let hover_bg = egui::Color32::from_rgba_unmultiplied(0xec, 0xe7, 0xde, 32);
             for (beat, accent) in bar.accents.iter().enumerate() {
                 let center = egui::pos2(start + spacing * beat as f32, y);
                 if hovered_beat == Some(beat) {
                     painter.circle_filled(center, 8.5, hover_bg);
                 }
-                let current = current_beat == Some(beat as u32);
+                let current = playing_beat == Some(beat as u32);
                 let boost = if current { 1.4 } else { 0.0 };
                 match accent {
                     Accent::Strong => {
@@ -1257,16 +1273,12 @@ fn bar_cell(
         }
 
         let repeats = bar.repeats.count();
-        let label = if playing && repeats > 1 {
-            format!(
-                "{}/{}",
-                current_repeat.unwrap_or(1).clamp(1, repeats),
-                repeats
-            )
-        } else if repeats > 1 {
-            format!("×{repeats}")
-        } else {
-            "×1".to_owned()
+        // The pass comes from the audio thread and can lag a lowered count.
+        let label = match state {
+            BarState::Playing { pass, .. } if repeats > 1 => {
+                format!("{}/{repeats}", pass.min(repeats))
+            }
+            _ => format!("×{repeats}"),
         };
         let color = if repeats > 1 {
             GOLD
