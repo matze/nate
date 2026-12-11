@@ -77,6 +77,10 @@ const REPEAT_BAND_HEIGHT: f32 = 28.0;
 const INSERT_HOVER_DELAY: f64 = 0.15;
 /// Duration of the insert gap and control animation.
 const INSERT_ANIM_SECS: f32 = 0.08;
+/// Duration of the slide-in of a new bar.
+const APPEAR_SECS: f32 = 0.2;
+/// How far left of its place a new bar starts, as a share of one bar slot.
+const APPEAR_OFFSET: f32 = 0.5;
 
 fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
@@ -176,6 +180,8 @@ pub struct NateApp {
     wheel_guard: Option<(Instant, i32)>,
     dedupe_wheel: bool,
     hover: Option<Hover>,
+    /// The bar inserted last and when, so it can slide in.
+    appearing: Option<(usize, Instant)>,
 }
 
 impl NateApp {
@@ -208,6 +214,7 @@ impl NateApp {
             editing_bar: None,
             wheel_guard: None,
             hover: None,
+            appearing: None,
             // winit's X11 backend can report one wheel notch as both a button
             // press and release. Wayland delivers discrete axis events, one per
             // notch, so debouncing there would swallow fast scrolling. winit
@@ -227,6 +234,11 @@ impl NateApp {
     /// says how the bars moved, so playback stays on the same bar.
     fn touch(&mut self, edit: SequenceEdit) {
         self.dirty_since = Some(Instant::now());
+        self.appearing = match edit {
+            SequenceEdit::Inserted(at) => Some((at, Instant::now())),
+            SequenceEdit::Removed(_) => None,
+            SequenceEdit::InPlace => self.appearing,
+        };
         self.audio
             .send(Command::Update(Arc::new(self.project.clone()), edit));
     }
@@ -572,6 +584,14 @@ impl NateApp {
         let bar_count = self.project.bars.len();
         let step_size = ui.input(|input| StepSize::from_shift(input.modifiers.shift));
         let cap_wheel = self.dedupe_wheel;
+        let appearing = self.appearing.and_then(|(index, since)| {
+            let progress = since.elapsed().as_secs_f32() / APPEAR_SECS;
+            (progress < 1.0).then_some((index, progress))
+        });
+
+        if appearing.is_some() {
+            ui.ctx().request_repaint();
+        }
 
         // A solid scrollbar stays visible whenever rows overflow, so cut-off
         // rows read as scrollable.
@@ -618,7 +638,20 @@ impl NateApp {
                                 _ if next_bar == Some(index) => BarState::Next,
                                 _ => BarState::Idle,
                             };
-                            let cell = bar_cell(ui, bar, selection, state);
+                            // Ease out, so the new bar settles into its place.
+                            let shown = appearing
+                                .filter(|&(appearing_index, _)| appearing_index == index)
+                                .map_or(1.0, |(_, progress)| 1.0 - (1.0 - progress).powi(3));
+                            let slide = egui::emath::TSTransform::from_translation(egui::vec2(
+                                -(1.0 - shown) * APPEAR_OFFSET * (BAR_SIZE.x + BAR_GAP),
+                                0.0,
+                            ));
+                            let cell = ui
+                                .with_visual_transform(slide, |ui| {
+                                    ui.multiply_opacity(shown);
+                                    bar_cell(ui, bar, selection, state)
+                                })
+                                .inner;
                             let response = cell.response;
                             hover = hover.or(cell.hover);
                             let handled_click = cell.accent.is_some() || cell.nudge.is_some();
