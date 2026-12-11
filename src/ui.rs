@@ -402,7 +402,7 @@ impl NateApp {
         egui::Sides::new().height(TRANSPORT_HEIGHT).show(
             ui,
             |ui| {
-                let playing = position.running;
+                let playing = position.is_some();
                 let (label, fill) = if playing {
                     ("STOP", RED)
                 } else {
@@ -551,12 +551,12 @@ impl NateApp {
     /// Shows the bars and returns what the pointer is over.
     fn bar_strip(&mut self, ui: &mut egui::Ui, position: &Position) -> Option<Hover> {
         let (lo, hi) = self.range();
-        let playing_bar = position.bar;
-        let next_bar = playing_bar.and_then(|bar| {
-            if position.repeat < position.repeats {
+        let playing_bar = position.map(|bar| bar.index);
+        let next_bar = position.and_then(|bar| {
+            if bar.pass < bar.passes {
                 None
             } else {
-                Some((bar + 1) % self.project.bars.len())
+                Some((bar.index + 1) % self.project.bars.len())
             }
         });
         let mut clicked = None;
@@ -606,12 +606,12 @@ impl NateApp {
                             let bar = &self.project.bars[index];
                             let selected = index >= lo && index <= hi;
                             let current_beat = if playing_bar == Some(index) {
-                                Some(position.beat)
+                                position.map(|bar| bar.beat)
                             } else {
                                 None
                             };
                             let current_repeat = if playing_bar == Some(index) {
-                                Some(position.repeat)
+                                position.map(|bar| bar.pass)
                             } else {
                                 None
                             };
@@ -942,10 +942,10 @@ impl eframe::App for NateApp {
             self.save();
         }
 
-        if error.is_some() && !position.running {
+        if error.is_some() && position.is_none() {
             self.want_playing = false;
         }
-        if position.running || self.want_playing {
+        if position.is_some() || self.want_playing {
             ctx.request_repaint_after(Duration::from_millis(16));
         } else if info.rate == 0 {
             ctx.request_repaint_after(Duration::from_millis(100));

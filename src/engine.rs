@@ -4,31 +4,21 @@ use std::sync::Arc;
 
 const CLICK_SECS: f32 = 0.045;
 
+/// Where playback is in the bar it plays.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Position {
-    pub running: bool,
-    pub bar: Option<usize>,
+pub struct PlayingBar {
+    pub index: usize,
     pub beat: u32,
     /// Fractional progress through the current beat, 0.0..1.0.
     pub phase: f32,
-    /// One-based pass through the current bar.
-    pub repeat: u32,
-    /// Total passes of the current bar.
-    pub repeats: u32,
+    /// One-based pass through the bar.
+    pub pass: u32,
+    /// Total passes of the bar.
+    pub passes: u32,
 }
 
-impl Position {
-    pub fn stopped() -> Self {
-        Self {
-            running: false,
-            bar: None,
-            beat: 0,
-            phase: 0.0,
-            repeat: 0,
-            repeats: 0,
-        }
-    }
-}
+/// The playing bar, or `None` while stopped.
+pub type Position = Option<PlayingBar>;
 
 /// How an edit moved the bars, so playback stays on the bar it was playing.
 #[derive(Clone, Debug)]
@@ -371,13 +361,14 @@ impl Renderer {
     /// playing, accounting for its delay) to a musical position.
     pub fn position_at(&self, frame: u64) -> Position {
         if !self.playing {
-            return Position::stopped();
+            return None;
         }
+
         if let Some(prev) = &self.prev_bar
             && (frame as i64) < self.bar_start
             && frame as i64 >= prev.start
         {
-            return position_in(
+            return Some(position_in(
                 prev.start,
                 prev.beat_len,
                 prev.beats,
@@ -385,9 +376,10 @@ impl Renderer {
                 prev.repeat_idx,
                 prev.repeats,
                 frame,
-            );
+            ));
         }
-        position_in(
+
+        Some(position_in(
             self.bar_start,
             self.beat_len,
             self.beats(),
@@ -395,7 +387,7 @@ impl Renderer {
             self.repeat_idx,
             self.bar().repeats.count(),
             frame,
-        )
+        ))
     }
 }
 
@@ -412,17 +404,16 @@ fn position_in(
     repeat_idx: u32,
     repeats: u32,
     frame: u64,
-) -> Position {
+) -> PlayingBar {
     let rel = (frame as i64 - start).max(0) as f64;
     let pos = if beat_len > 0.0 { rel / beat_len } else { 0.0 };
     let beat = (pos.floor() as u32).min(beats.saturating_sub(1));
-    Position {
-        running: true,
-        bar: Some(bar_idx),
+    PlayingBar {
+        index: bar_idx,
         beat,
         phase: (pos - beat as f64).clamp(0.0, 0.9999) as f32,
-        repeat: (repeat_idx + 1).min(repeats),
-        repeats,
+        pass: (repeat_idx + 1).min(repeats),
+        passes: repeats,
     }
 }
 
@@ -483,16 +474,10 @@ mod tests {
         r.play();
         render_chunks(&mut r, 100_000);
 
-        let current = r.position_at(100_000);
-        assert_eq!(
-            (current.bar, current.repeat, current.repeats),
-            (Some(0), 2, 2)
-        );
-        let previous = r.position_at(95_000);
-        assert_eq!(
-            (previous.bar, previous.repeat, previous.repeats),
-            (Some(0), 1, 2)
-        );
+        let current = r.position_at(100_000).expect("playing");
+        assert_eq!((current.index, current.pass, current.passes), (0, 2, 2));
+        let previous = r.position_at(95_000).expect("playing");
+        assert_eq!((previous.index, previous.pass, previous.passes), (0, 1, 2));
 
         render_chunks(&mut r, 170_000);
         assert_eq!(
@@ -519,12 +504,12 @@ mod tests {
             project(vec![shortened, Bar::new(Meter::new(3, 4), 120.0)]),
             SequenceEdit::InPlace,
         );
-        let current = r.position_at(100_000);
-        assert_eq!((current.repeat, current.repeats), (1, 1));
+        let current = r.position_at(100_000).expect("playing");
+        assert_eq!((current.pass, current.passes), (1, 1));
 
         render_chunks(&mut r, 100_000);
-        let next = r.position_at(200_000);
-        assert_eq!((next.bar, next.repeat, next.repeats), (Some(1), 1, 1));
+        let next = r.position_at(200_000).expect("playing");
+        assert_eq!((next.index, next.pass, next.passes), (1, 1, 1));
         assert!((next.phase - 8000.0 / 24_000.0).abs() < 1e-4);
     }
 
@@ -590,8 +575,8 @@ mod tests {
             project(vec![Bar::new(Meter::new(4, 4), 240.0)]),
             SequenceEdit::InPlace,
         );
-        let pos = r.position_at(30_000);
-        assert_eq!((pos.bar, pos.beat), (Some(0), 1));
+        let pos = r.position_at(30_000).expect("playing");
+        assert_eq!((pos.index, pos.beat), (0, 1));
         assert!((pos.phase - 0.5).abs() < 1e-4, "phase {}", pos.phase);
         render_chunks(&mut r, 120_000);
         assert_eq!(
@@ -614,7 +599,7 @@ mod tests {
         );
         render_chunks(&mut r, 140_000);
         assert_eq!(events(&r), vec![0, 24_000, 168_000]);
-        let pos = r.position_at(30_000);
+        let pos = r.position_at(30_000).expect("playing");
         assert_eq!(pos.beat, 1);
         assert!(
             (pos.phase - 6_000.0 / 144_000.0).abs() < 1e-4,
@@ -659,7 +644,7 @@ mod tests {
         );
         render_chunks(&mut r, 1_000);
         assert_eq!(r.events.last(), Some(&(50_000, ClickClass::Strong)));
-        assert_eq!(r.position_at(50_500).bar, Some(1));
+        assert_eq!(r.position_at(50_500).map(|bar| bar.index), Some(1));
     }
 
     #[test]
@@ -672,8 +657,8 @@ mod tests {
             SequenceEdit::InPlace,
         );
         render_chunks(&mut r, 70_000);
-        let pos = r.position_at(100_000);
-        assert_eq!((pos.bar, pos.beat), (Some(0), 4));
+        let pos = r.position_at(100_000).expect("playing");
+        assert_eq!((pos.index, pos.beat), (0, 4));
     }
 
     #[test]
@@ -721,7 +706,7 @@ mod tests {
             first.repeats = Repeats::from(after);
             r.set_project(project(vec![first, second]), SequenceEdit::InPlace);
             render_chunks(&mut r, 20_000);
-            r.position_at(100_000).bar
+            r.position_at(100_000).map(|bar| bar.index)
         };
         assert_eq!(next_bar_after(2, 1), Some(1));
         assert_eq!(next_bar_after(1, 2), Some(0));
@@ -749,7 +734,7 @@ mod tests {
             r.play();
             render_chunks(&mut r, 230_000);
             r.set_project(project(edited), edit);
-            r.position_at(230_000).bar
+            r.position_at(230_000).map(|bar| bar.index)
         };
         assert_eq!(playing_bar_after(SequenceEdit::Inserted(1)), Some(3));
         assert_eq!(playing_bar_after(SequenceEdit::Inserted(3)), Some(2));
@@ -775,8 +760,8 @@ mod tests {
         let mut r = Renderer::new(SR, project(vec![Bar::new(Meter::new(4, 4), 120.0)]));
         r.play();
         render_chunks(&mut r, 30_000);
-        let pos = r.position_at(30_000);
-        assert_eq!(pos.bar, Some(0));
+        let pos = r.position_at(30_000).expect("playing");
+        assert_eq!(pos.index, 0);
         assert_eq!(pos.beat, 1);
         assert!((pos.phase - 0.25).abs() < 1e-4, "phase {}", pos.phase);
     }
@@ -786,12 +771,12 @@ mod tests {
         let mut r = Renderer::new(SR, project(vec![Bar::new(Meter::new(4, 4), 120.0)]));
         r.play();
         render_chunks(&mut r, 100_000);
-        let old = r.position_at(95_000);
-        assert_eq!(old.bar, Some(0));
+        let old = r.position_at(95_000).expect("playing");
+        assert_eq!(old.index, 0);
         assert_eq!(old.beat, 3);
         assert!((old.phase - (95_000.0 - 72_000.0) / 24_000.0).abs() < 1e-4);
-        let now = r.position_at(100_000);
-        assert_eq!(now.bar, Some(0));
+        let now = r.position_at(100_000).expect("playing");
+        assert_eq!(now.index, 0);
         assert_eq!(now.beat, 0);
     }
 }

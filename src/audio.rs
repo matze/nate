@@ -1,4 +1,4 @@
-use crate::engine::{Position, Renderer, SequenceEdit};
+use crate::engine::{PlayingBar, Position, Renderer, SequenceEdit};
 use crate::model::Project;
 use alsa::pcm::{Access, Format, HwParams, IoFormat, PCM};
 use alsa::{Direction, ValueOr};
@@ -69,12 +69,11 @@ pub struct AudioInfo {
 const NO_BAR: u32 = u32::MAX;
 
 pub struct Status {
-    running: AtomicBool,
     bar: AtomicU32,
     beat: AtomicU32,
     phase_bits: AtomicU32,
-    repeat: AtomicU32,
-    repeats: AtomicU32,
+    pass: AtomicU32,
+    passes: AtomicU32,
 }
 
 impl Default for Status {
@@ -82,12 +81,11 @@ impl Default for Status {
     /// publishes, or ever, if the device fails to open.
     fn default() -> Self {
         Self {
-            running: AtomicBool::new(false),
             bar: AtomicU32::new(NO_BAR),
             beat: AtomicU32::new(0),
             phase_bits: AtomicU32::new(0),
-            repeat: AtomicU32::new(0),
-            repeats: AtomicU32::new(0),
+            pass: AtomicU32::new(0),
+            passes: AtomicU32::new(0),
         }
     }
 }
@@ -95,31 +93,28 @@ impl Default for Status {
 impl Status {
     pub fn position(&self) -> Position {
         let bar = self.bar.load(Ordering::Relaxed);
-        Position {
-            running: self.running.load(Ordering::Relaxed),
-            bar: if bar == NO_BAR {
-                None
-            } else {
-                Some(bar as usize)
-            },
+        (bar != NO_BAR).then(|| PlayingBar {
+            index: bar as usize,
             beat: self.beat.load(Ordering::Relaxed),
             phase: f32::from_bits(self.phase_bits.load(Ordering::Relaxed)),
-            repeat: self.repeat.load(Ordering::Relaxed),
-            repeats: self.repeats.load(Ordering::Relaxed),
-        }
+            pass: self.pass.load(Ordering::Relaxed),
+            passes: self.passes.load(Ordering::Relaxed),
+        })
     }
 
     fn publish(&self, position: Position) {
-        self.running.store(position.running, Ordering::Relaxed);
+        if let Some(bar) = position {
+            self.beat.store(bar.beat, Ordering::Relaxed);
+            self.phase_bits
+                .store(bar.phase.to_bits(), Ordering::Relaxed);
+            self.pass.store(bar.pass, Ordering::Relaxed);
+            self.passes.store(bar.passes, Ordering::Relaxed);
+        }
+
         self.bar.store(
-            position.bar.map_or(NO_BAR, |bar| bar as u32),
+            position.map_or(NO_BAR, |bar| bar.index as u32),
             Ordering::Relaxed,
         );
-        self.beat.store(position.beat, Ordering::Relaxed);
-        self.phase_bits
-            .store(position.phase.to_bits(), Ordering::Relaxed);
-        self.repeat.store(position.repeat, Ordering::Relaxed);
-        self.repeats.store(position.repeats, Ordering::Relaxed);
     }
 }
 
@@ -278,7 +273,7 @@ fn audio_loop(
         *error.lock().unwrap() = Some(message);
     }
 
-    status.publish(Position::stopped());
+    status.publish(None);
 }
 
 fn play<S: Sample>(
@@ -460,26 +455,26 @@ mod tests {
         assert_eq!(info.rate, 48_000);
         audio.send(Command::Play);
         assert!(
-            wait_until(|| audio.status.position().running),
+            wait_until(|| audio.status.position().is_some()),
             "did not start playing"
         );
         audio.send(Command::Stop);
         assert!(
-            wait_until(|| !audio.status.position().running),
+            wait_until(|| audio.status.position().is_none()),
             "did not stop"
         );
     }
 
     #[test]
     fn status_starts_stopped_without_a_bar() {
-        assert_eq!(Status::default().position(), Position::stopped());
+        assert_eq!(Status::default().position(), None);
     }
 
     #[test]
     fn bogus_device_leaves_no_playing_bar() {
         let audio = Audio::spawn("no-such-pcm-device".into(), Arc::new(Project::default()));
         assert!(wait_until(|| audio.error.lock().unwrap().is_some()));
-        assert_eq!(audio.status.position().bar, None);
+        assert_eq!(audio.status.position(), None);
     }
 
     #[test]
