@@ -37,6 +37,8 @@ const BAR_SIZE: egui::Vec2 = egui::vec2(132.0, 184.0);
 const TRANSPORT_HEIGHT: f32 = 36.0;
 /// Inset of the top bar, bar strip and hints, shared with the transport button.
 const PANEL_MARGIN: egui::Margin = egui::Margin::symmetric(14, 12);
+/// Inset of the one-line status bar at the bottom.
+const STATUS_MARGIN: egui::Margin = egui::Margin::symmetric(14, 8);
 /// Height of the tempo area at the top of a bar; the wheel edits the tempo
 /// there.
 const TEMPO_ZONE_HEIGHT: f32 = 70.0;
@@ -1019,7 +1021,7 @@ impl eframe::App for NateApp {
 
         // Drawn before the bars, so the hint uses the previous frame's hover.
         egui::Panel::bottom("hints")
-            .frame(egui::Frame::new().inner_margin(PANEL_MARGIN).fill(PANEL))
+            .frame(egui::Frame::new().inner_margin(STATUS_MARGIN).fill(PANEL))
             .show(root, |ui| {
                 if hints(ui, self.hover).clicked() {
                     self.shortcut_sheet = Sheet::Open;
@@ -1080,15 +1082,29 @@ const SHORTCUTS: [(&str, &[(&str, &str)]); 4] = [
     ("General", &[("Ctrl S", "Save"), ("? or F1", "Shortcuts")]),
 ];
 
-/// Shows the hint line and the entry to the shortcut sheet, and returns the
-/// entry's response.
+/// Shows what the pointer can do where it is, and the entry to the shortcut
+/// sheet. Returns the entry's response.
 fn hints(ui: &mut egui::Ui, hover: Option<Hover>) -> egui::Response {
+    ui.style_mut().override_text_style = Some(egui::TextStyle::Small);
     ui.horizontal(|ui| {
-        ui.label(hover_hint(hover));
+        let (note, gestures) = hover_hints(hover);
+
+        if let Some(note) = note {
+            ui.label(note);
+            ui.add_space(8.0);
+        }
+
+        for (gesture, action) in gestures {
+            keycap(ui, gesture);
+            ui.label(egui::RichText::new(*action).color(TEXT_WEAK));
+            ui.add_space(10.0);
+        }
+
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let label = ui.add(
-                egui::Button::new(egui::RichText::new("Shortcuts").color(TEXT_WEAK)).frame(false),
-            );
+            // Weak at rest, so the label brightens on hover like a link.
+            ui.visuals_mut().override_text_color = None;
+            ui.visuals_mut().widgets.inactive.fg_stroke.color = TEXT_WEAK;
+            let label = ui.add(egui::Button::new("Shortcuts").frame(false));
             let key = keycap(ui, "?").interact(egui::Sense::click());
             let entry = label | key;
 
@@ -1105,7 +1121,6 @@ fn hints(ui: &mut egui::Ui, hover: Option<Hover>) -> egui::Response {
 
 fn keycap(ui: &mut egui::Ui, keys: &str) -> egui::Response {
     egui::Frame::new()
-        .fill(SURFACE)
         .stroke(egui::Stroke::new(1.0, BORDER))
         .corner_radius(egui::CornerRadius::same(4))
         .inner_margin(egui::Margin::symmetric(6, 1))
@@ -1471,25 +1486,51 @@ enum Hover {
     AddCell,
 }
 
-fn hover_hint(hover: Option<Hover>) -> String {
+/// Pointer gestures and keys as (gesture, action).
+type Gestures = &'static [(&'static str, &'static str)];
+
+/// What the pointer can do where it is: a note on the hovered part, if it
+/// needs one, and the gestures that apply there.
+fn hover_hints(hover: Option<Hover>) -> (Option<String>, Gestures) {
+    const VALUE_MENU: [(&str, &str); 2] = [("Double-click", "Edit"), ("Right-click", "Menu")];
     match hover {
-        Some(Hover::Meter) => "Wheel or arrows change the beats, with Shift the note value. \
-            Double-click to type exact values, right-click for more."
-            .to_owned(),
-        Some(Hover::Tempo) => "Wheel or arrows change the tempo by 1 BPM, with Shift by 5. \
-            Double-click to type exact values, right-click for more."
-            .to_owned(),
-        Some(Hover::Beat(beat, accent)) => format!(
-            "Beat {} is {}. Click to cycle strong, normal, muted.",
-            beat + 1,
-            accent.label()
+        Some(Hover::Meter) => (
+            None,
+            &[
+                ("Wheel", "Beats"),
+                ("Shift Wheel", "Note value"),
+                VALUE_MENU[0],
+                VALUE_MENU[1],
+            ],
         ),
-        Some(Hover::Repeat) => "Wheel changes the repeat count, with Shift by 5.".to_owned(),
-        Some(Hover::Gap) => "Click to insert a copy of the bar on the left.".to_owned(),
-        Some(Hover::AddCell) => "Click to add a copy of the last bar.".to_owned(),
-        None => "Hover a bar to see how to edit it. \
-            Shift-click selects a range, right-click opens the bar menu."
-            .to_owned(),
+        Some(Hover::Tempo) => (
+            None,
+            &[
+                ("Wheel", "BPM ±1"),
+                ("Shift Wheel", "BPM ±5"),
+                VALUE_MENU[0],
+                VALUE_MENU[1],
+            ],
+        ),
+        Some(Hover::Beat(beat, accent)) => (
+            Some(format!("Beat {} is {}", beat + 1, accent.label())),
+            &[("Click", "Cycle strong, normal, muted")],
+        ),
+        Some(Hover::Repeat) => (
+            None,
+            &[("Wheel", "Repeats ±1"), ("Shift Wheel", "Repeats ±5")],
+        ),
+        Some(Hover::Gap) => (None, &[("Click", "Insert a copy of the bar on the left")]),
+        Some(Hover::AddCell) => (None, &[("Click", "Add a copy of the last bar")]),
+        None => (
+            None,
+            &[
+                ("Space", "Play or stop"),
+                ("Click", "Select a bar"),
+                ("Shift-click", "Select a range"),
+                ("Right-click", "Bar menu"),
+            ],
+        ),
     }
 }
 
