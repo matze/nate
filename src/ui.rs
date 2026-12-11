@@ -552,13 +552,9 @@ impl NateApp {
     fn bar_strip(&mut self, ui: &mut egui::Ui, position: &Position) -> Option<Hover> {
         let (lo, hi) = self.range();
         let playing_bar = position.map(|bar| bar.index);
-        let next_bar = position.and_then(|bar| {
-            if bar.pass < bar.passes {
-                None
-            } else {
-                Some((bar.index + 1) % self.project.bars.len())
-            }
-        });
+        let next_bar = position
+            .filter(|bar| bar.pass >= bar.passes)
+            .map(|bar| (bar.index + 1) % self.project.bars.len());
         let mut clicked = None;
         let mut scroll_target = None;
         let mut add_clicked = false;
