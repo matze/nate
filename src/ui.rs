@@ -35,6 +35,12 @@ const INSERT_DIVIDER_CLEARANCE: f32 = 3.0;
 const BAR_SIZE: egui::Vec2 = egui::vec2(132.0, 184.0);
 /// Height of the top bar's single row, and of the transport button in it.
 const TRANSPORT_HEIGHT: f32 = 36.0;
+/// Width of the volume slider's rail.
+const VOLUME_SLIDER_WIDTH: f32 = 160.0;
+/// Width of the volume control, label and slider together.
+const VOLUME_GROUP_WIDTH: f32 = 200.0;
+/// Width of the device control, label and combo together.
+const DEVICE_GROUP_WIDTH: f32 = 260.0;
 /// Inset of the top bar, bar strip and hints, shared with the transport button.
 const PANEL_MARGIN: egui::Margin = egui::Margin::symmetric(14, 12);
 /// Inset of the one-line status bar at the bottom.
@@ -436,6 +442,7 @@ impl NateApp {
         let mut tap_clicked = false;
         let mut subdivision_change = None;
         let mut device_change = None;
+        let mut volume_change = None;
 
         let meter = self.project.bars[self.selected].meter;
         let subdivision = self.project.subdivision;
@@ -443,118 +450,148 @@ impl NateApp {
         let devices = &self.devices;
         let save_error = self.save_error.as_deref();
 
-        egui::Sides::new().height(TRANSPORT_HEIGHT).show(
-            ui,
-            |ui| {
-                let playing = position.is_some();
-                let (label, fill) = if playing {
-                    ("STOP", RED)
-                } else {
-                    ("PLAY", EMERALD)
-                };
-                let play = egui::Button::new(egui::RichText::new(label).strong().color(TEXT))
-                    .min_size(egui::vec2(88.0, TRANSPORT_HEIGHT))
-                    .fill(fill);
-                if ui.add(play).clicked() {
-                    play_clicked = true;
-                }
+        ui.horizontal_wrapped(|ui| {
+            let playing = position.is_some();
+            let (label, fill) = if playing {
+                ("STOP", RED)
+            } else {
+                ("PLAY", EMERALD)
+            };
+            let play = egui::Button::new(egui::RichText::new(label).strong().color(TEXT))
+                .min_size(egui::vec2(88.0, TRANSPORT_HEIGHT))
+                .fill(fill);
+            if ui.add(play).clicked() {
+                play_clicked = true;
+            }
 
-                ui.separator();
+            ui.separator();
 
-                if ui.button("Tap").on_hover_text("T").clicked() {
-                    tap_clicked = true;
-                }
+            if ui.button("Tap").on_hover_text("T").clicked() {
+                tap_clicked = true;
+            }
 
-                ui.separator();
+            ui.separator();
 
-                ui.label(egui::RichText::new("Meter").weak());
-                let mut beats = meter.beats;
-                if ui
-                    .add(egui::DragValue::new(&mut beats).range(1..=MAX_BEATS))
-                    .changed()
-                {
-                    meter_change = Some(Meter::new(beats, meter.unit));
-                }
-                ui.label("/");
-                let mut unit = meter.unit;
-                egui::ComboBox::from_id_salt("meter_unit")
-                    .width(54.0)
-                    .selected_text(unit.to_string())
-                    .show_ui(ui, |ui| {
-                        for option in Meter::UNITS {
-                            if ui
-                                .selectable_value(&mut unit, option, option.to_string())
-                                .clicked()
-                            {
-                                meter_change = Some(Meter::new(beats, option));
-                            }
+            ui.label(egui::RichText::new("Meter").weak());
+            let mut beats = meter.beats;
+            if ui
+                .add(egui::DragValue::new(&mut beats).range(1..=MAX_BEATS))
+                .changed()
+            {
+                meter_change = Some(Meter::new(beats, meter.unit));
+            }
+            ui.label("/");
+            let mut unit = meter.unit;
+            egui::ComboBox::from_id_salt("meter_unit")
+                .width(54.0)
+                .selected_text(unit.to_string())
+                .show_ui(ui, |ui| {
+                    for option in Meter::UNITS {
+                        if ui
+                            .selectable_value(&mut unit, option, option.to_string())
+                            .clicked()
+                        {
+                            meter_change = Some(Meter::new(beats, option));
                         }
-                    });
+                    }
+                });
 
-                ui.separator();
+            ui.separator();
 
-                ui.label(egui::RichText::new("Subdiv").weak());
-                let mut selected_subdivision = subdivision;
-                egui::ComboBox::from_id_salt("subdivision")
-                    .width(92.0)
-                    .selected_text(subdivision.label())
-                    .show_ui(ui, |ui| {
-                        for option in Subdivision::ALL {
-                            if ui
-                                .selectable_value(&mut selected_subdivision, option, option.label())
-                                .clicked()
-                            {
-                                subdivision_change = Some(option);
-                            }
+            ui.label(egui::RichText::new("Subdiv").weak());
+            let mut selected_subdivision = subdivision;
+            egui::ComboBox::from_id_salt("subdivision")
+                .width(92.0)
+                .selected_text(subdivision.label())
+                .show_ui(ui, |ui| {
+                    for option in Subdivision::ALL {
+                        if ui
+                            .selectable_value(&mut selected_subdivision, option, option.label())
+                            .clicked()
+                        {
+                            subdivision_change = Some(option);
                         }
-                    });
-            },
-            |ui| {
-                let mut selected_device = device.clone();
-                egui::ComboBox::from_id_salt("device")
-                    .width(200.0)
-                    .selected_text(selected_device.clone())
-                    .show_ui(ui, |ui| {
-                        for device in devices {
-                            let response = ui.selectable_value(
-                                &mut selected_device,
-                                device.name.clone(),
-                                device.name.as_str(),
-                            );
-                            if let Some(description) = &device.description {
-                                response.on_hover_text(description);
-                            }
-                        }
-                    });
+                    }
+                });
 
-                if selected_device != device {
-                    device_change = Some(selected_device);
-                }
+            ui.separator();
 
-                ui.label(egui::RichText::new("device").weak());
-
-                if let Some(error) = error {
-                    let text = format!("audio: {error}");
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(text.clone()).color(ui.visuals().error_fg_color),
+            ui.allocate_ui_with_layout(
+                egui::vec2(VOLUME_GROUP_WIDTH, TRANSPORT_HEIGHT),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.label(egui::RichText::new("Vol").weak());
+                    let widgets = &mut ui.style_mut().visuals.widgets;
+                    for widget in [
+                        &mut widgets.inactive,
+                        &mut widgets.hovered,
+                        &mut widgets.active,
+                    ] {
+                        widget.corner_radius = egui::CornerRadius::same(3);
+                    }
+                    let mut percent = (self.project.volume * 100.0).round() as u32;
+                    if ui
+                        .add_sized(
+                            [VOLUME_SLIDER_WIDTH, TRANSPORT_HEIGHT],
+                            egui::Slider::new(&mut percent, 0..=100).suffix("%"),
                         )
-                        .truncate(),
-                    )
-                    .on_hover_text(text);
-                }
+                        .on_hover_text("Master volume")
+                        .changed()
+                    {
+                        volume_change = Some(percent as f32 / 100.0);
+                    }
+                },
+            );
 
-                if let Some(error) = save_error {
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(error).color(ui.visuals().warn_fg_color),
-                        )
-                        .truncate(),
+            ui.separator();
+
+            ui.allocate_ui_with_layout(
+                egui::vec2(DEVICE_GROUP_WIDTH, TRANSPORT_HEIGHT),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.label(egui::RichText::new("device").weak());
+                    let mut selected_device = device.clone();
+                    egui::ComboBox::from_id_salt("device")
+                        .width(200.0)
+                        .selected_text(selected_device.clone())
+                        .show_ui(ui, |ui| {
+                            for device in devices {
+                                let response = ui.selectable_value(
+                                    &mut selected_device,
+                                    device.name.clone(),
+                                    device.name.as_str(),
+                                );
+                                if let Some(description) = &device.description {
+                                    response.on_hover_text(description);
+                                }
+                            }
+                        });
+
+                    if selected_device != device {
+                        device_change = Some(selected_device);
+                    }
+                },
+            );
+
+            if let Some(error) = error {
+                let text = format!("audio: {error}");
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(text.clone()).color(ui.visuals().error_fg_color),
                     )
-                    .on_hover_text(error);
-                }
-            },
-        );
+                    .truncate(),
+                )
+                .on_hover_text(text);
+            }
+
+            if let Some(error) = save_error {
+                ui.add(
+                    egui::Label::new(egui::RichText::new(error).color(ui.visuals().warn_fg_color))
+                        .truncate(),
+                )
+                .on_hover_text(error);
+            }
+        });
 
         if play_clicked {
             self.toggle_play();
@@ -569,9 +606,18 @@ impl NateApp {
         if let Some(device) = device_change {
             self.set_device(device);
         }
+        if let Some(volume) = volume_change {
+            self.set_volume(volume);
+        }
         if tap_clicked {
             self.tap();
         }
+    }
+
+    fn set_volume(&mut self, volume: f32) {
+        self.project.volume = volume.clamp(0.0, 1.0);
+        self.audio.send(Command::Volume(self.project.volume));
+        self.dirty_since = Some(Instant::now());
     }
 
     fn set_device(&mut self, device: String) {
@@ -1037,11 +1083,12 @@ impl eframe::App for NateApp {
         self.bar_editor(&ctx);
         self.shortcut_sheet(&ctx);
 
-        if self
-            .dirty_since
-            .is_some_and(|since| since.elapsed() >= Duration::from_millis(400))
-        {
-            self.save();
+        if let Some(since) = self.dirty_since {
+            let delay = Duration::from_millis(400);
+            match delay.checked_sub(since.elapsed()) {
+                Some(remaining) => ctx.request_repaint_after(remaining),
+                None => self.save(),
+            }
         }
 
         if error.is_some() && position.is_none() {

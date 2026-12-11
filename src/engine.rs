@@ -3,6 +3,9 @@ use std::ops::Range;
 use std::sync::Arc;
 
 const CLICK_SECS: f32 = 0.045;
+/// Amplitude at full volume. Above 1.0, so the top of the control is louder
+/// than the click waves alone.
+const MAX_GAIN: f32 = 2.0;
 
 /// Where playback is in the bar it plays.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -126,6 +129,7 @@ pub struct Renderer {
     prev_bar: Option<PrevBar>,
     next_event: u64,
     bank: ClickBank,
+    gain: f32,
     active: Vec<ActiveClick>,
     #[cfg(test)]
     pub(crate) events: Vec<(u64, ClickClass)>,
@@ -133,6 +137,7 @@ pub struct Renderer {
 
 impl Renderer {
     pub fn new(sample_rate: u32, project: Arc<Project>) -> Self {
+        let gain = gain_for(project.volume);
         let mut renderer = Self {
             sample_rate,
             project,
@@ -147,6 +152,7 @@ impl Renderer {
             prev_bar: None,
             next_event: 0,
             bank: ClickBank::new(sample_rate),
+            gain,
             active: Vec::new(),
             #[cfg(test)]
             events: Vec::new(),
@@ -159,10 +165,16 @@ impl Renderer {
         self.frame
     }
 
+    /// Sets the master gain without touching the bar grid.
+    pub fn set_volume(&mut self, volume: f32) {
+        self.gain = gain_for(volume);
+    }
+
     pub fn set_project(&mut self, project: Arc<Project>, edit: SequenceEdit) {
         let old_beat_len = self.beat_len;
         let old_divisions = self.project.subdivision.divisions();
         self.project = project;
+        self.gain = gain_for(self.project.volume);
         self.bar_idx = edit.remap(self.bar_idx);
 
         if let Some(prev) = &mut self.prev_bar {
@@ -357,7 +369,7 @@ impl Renderer {
                 }
             }
 
-            *sample = value.clamp(-1.0, 1.0);
+            *sample = (value * self.gain).clamp(-1.0, 1.0);
             self.frame += 1;
         }
 
@@ -399,6 +411,10 @@ impl Renderer {
     }
 }
 
+fn gain_for(volume: f32) -> f32 {
+    MAX_GAIN * volume.clamp(0.0, 1.0)
+}
+
 /// Clamps a frame computed from a bar start to the stream, which begins at 0.
 fn stream_frame(frame: i64) -> u64 {
     u64::try_from(frame).unwrap_or(0)
@@ -438,6 +454,7 @@ mod tests {
             bars,
             subdivision: Subdivision::Off,
             device: "null".into(),
+            volume: 0.5,
         })
     }
 
@@ -749,6 +766,22 @@ mod tests {
         assert_eq!(playing_bar_after(SequenceEdit::Removed(0..1)), Some(1));
         assert_eq!(playing_bar_after(SequenceEdit::Removed(1..2)), Some(1));
         assert_eq!(playing_bar_after(SequenceEdit::Removed(2..3)), Some(0));
+    }
+
+    #[test]
+    fn volume_mutes_and_turns_up_the_click() {
+        let render_at = |volume: f32| {
+            let mut renderer = Renderer::new(SR, project(vec![Bar::new(Meter::new(4, 4), 120.0)]));
+            renderer.set_volume(volume);
+            renderer.play();
+            render_chunks(&mut renderer, 2_000)
+        };
+
+        assert!(peak(&render_at(0.0)) < 1e-6);
+        let quiet = peak(&render_at(0.25));
+        let loud = peak(&render_at(1.0));
+        assert!(quiet > 0.0);
+        assert!(loud > quiet * 1.5, "quiet {quiet} loud {loud}");
     }
 
     #[test]

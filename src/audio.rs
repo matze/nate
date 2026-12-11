@@ -16,6 +16,7 @@ const BUFFER: i64 = 1024;
 pub enum Command {
     Play,
     Stop,
+    Volume(f32),
     Update(Arc<Project>, SequenceEdit),
 }
 
@@ -298,6 +299,7 @@ fn play<S: Sample>(
             match rx.try_recv() {
                 Ok(Command::Play) => renderer.play(),
                 Ok(Command::Stop) => renderer.stop(),
+                Ok(Command::Volume(volume)) => renderer.set_volume(volume),
                 Ok(Command::Update(project, edit)) => renderer.set_project(project, edit),
                 Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => break,
             }

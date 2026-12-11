@@ -37,12 +37,13 @@ cargo run --release
 - Double-click a bar to type exact values; right-click it to duplicate or
   delete it.
 - `T` taps the tempo. `A` adds a bar, `Del` deletes the selection.
+- The slider in the top bar sets the master volume; 100% is the loudest.
 
 The line at the bottom explains whatever the pointer is over. `?` or `F1`
 lists all keyboard shortcuts.
 
 The sequence is saved automatically to `$XDG_STATE_HOME/nate/session.json`
-and the output device to `$XDG_CONFIG_HOME/nate/config.json`.
+and the output device and volume to `$XDG_CONFIG_HOME/nate/config.json`.
 
 ## License
 

@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 pub const MIN_BPM: f64 = 20.0;
 pub const MAX_BPM: f64 = 300.0;
 pub const MAX_BEATS: u8 = 16;
+/// Loudness of a new project, as a share of the maximum.
+pub const DEFAULT_VOLUME: f32 = 0.75;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Meter {
@@ -199,6 +201,8 @@ pub struct Project {
     pub bars: Vec<Bar>,
     pub subdivision: Subdivision,
     pub device: String,
+    /// Master loudness from 0.0 to 1.0.
+    pub volume: f32,
 }
 
 impl Default for Project {
@@ -207,6 +211,7 @@ impl Default for Project {
             bars: vec![Bar::new(Meter::default(), 120.0)],
             subdivision: Subdivision::Off,
             device: "default".into(),
+            volume: DEFAULT_VOLUME,
         }
     }
 }
@@ -222,12 +227,17 @@ impl Project {
         if self.device.trim().is_empty() {
             self.device = "default".into();
         }
+        if !self.volume.is_finite() {
+            self.volume = DEFAULT_VOLUME;
+        }
+        self.volume = self.volume.clamp(0.0, 1.0);
     }
 
     pub fn load(paths: &Paths) -> Self {
         let mut project = Self::default();
         if let Some(config) = read_json::<ConfigFile>(&paths.config) {
             project.device = config.device;
+            project.volume = config.volume;
         }
         if let Some(session) = read_json::<SessionFile>(&paths.session) {
             project.bars = session.bars;
@@ -249,6 +259,7 @@ impl Project {
             &paths.config,
             &ConfigFile {
                 device: self.device.clone(),
+                volume: self.volume,
             },
         )
     }
@@ -291,6 +302,12 @@ struct SessionFile {
 #[derive(Serialize, Deserialize)]
 struct ConfigFile {
     device: String,
+    #[serde(default = "default_volume")]
+    volume: f32,
+}
+
+fn default_volume() -> f32 {
+    DEFAULT_VOLUME
 }
 
 /// Reads `path` as JSON. A file that exists but does not parse is moved aside
@@ -367,6 +384,7 @@ mod tests {
             bars: vec![first, Bar::new(Meter::new(7, 8), 140.0)],
             subdivision: Subdivision::Triplet,
             device: "null".into(),
+            volume: 0.35,
         }
     }
 
@@ -386,6 +404,7 @@ mod tests {
         assert_eq!(session["subdivision"], "Triplet");
         assert_eq!(session["bars"][0]["meter"]["beats"], 3);
         assert_eq!(config["device"], "null");
+        assert_eq!(config["volume"], 0.35);
         assert!(config.get("bars").is_none());
     }
 
@@ -397,11 +416,42 @@ mod tests {
         let loaded = Project::load(&tree.paths);
 
         assert_eq!(loaded.device, "null");
+        assert_eq!(loaded.volume, 0.35);
         assert_eq!(loaded.subdivision, Subdivision::Triplet);
         assert_eq!(loaded.bars.len(), 2);
         assert_eq!(loaded.bars[0].meter, Meter::new(3, 4));
         assert_eq!(loaded.bars[0].accents[1], Accent::Muted);
         assert_eq!(loaded.bars[1].meter, Meter::new(7, 8));
+    }
+
+    #[test]
+    fn config_without_a_volume_loads_the_default() {
+        let tree = TempTree::new();
+        std::fs::create_dir_all(tree.paths.config.parent().unwrap()).unwrap();
+        std::fs::write(&tree.paths.config, r#"{"device":"null"}"#).unwrap();
+
+        let loaded = Project::load(&tree.paths);
+
+        assert_eq!(loaded.device, "null");
+        assert_eq!(loaded.volume, DEFAULT_VOLUME);
+    }
+
+    #[test]
+    fn volume_is_clamped_and_nan_falls_back() {
+        let mut project = Project {
+            volume: 2.0,
+            ..Project::default()
+        };
+        project.sanitize();
+        assert_eq!(project.volume, 1.0);
+
+        project.volume = -0.5;
+        project.sanitize();
+        assert_eq!(project.volume, 0.0);
+
+        project.volume = f32::NAN;
+        project.sanitize();
+        assert_eq!(project.volume, DEFAULT_VOLUME);
     }
 
     #[test]
