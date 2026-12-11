@@ -194,7 +194,7 @@ impl Renderer {
         self.bar_idx %= self.project.bars.len();
         self.beat_len = self.sample_rate as f64 * 60.0 / self.bar().bpm;
         let beats = self.beats();
-        let repeats = u32::from(self.bar().repeats.max(1));
+        let repeats = self.bar().repeats.count();
         self.repeat_idx = self.repeat_idx.min(repeats - 1);
         let div = self.project.subdivision.divisions();
         let next_index = self.beat_idx as u64 * old_div as u64 + self.sub_idx as u64;
@@ -307,7 +307,7 @@ impl Renderer {
 
     fn end_bar(&mut self) {
         let beats = self.beats();
-        let repeats = u32::from(self.bar().repeats.max(1));
+        let repeats = self.bar().repeats.count();
         let bar_len = (beats as f64 * self.beat_len).round() as i64;
         self.prev_bar = Some(PrevBar {
             start: self.bar_start,
@@ -393,7 +393,7 @@ impl Renderer {
             self.beats(),
             self.bar_idx,
             self.repeat_idx,
-            u32::from(self.bar().repeats.max(1)),
+            self.bar().repeats.count(),
             frame,
         )
     }
@@ -421,11 +421,7 @@ fn position_in(
         bar: Some(bar_idx),
         beat,
         phase: (pos - beat as f64).clamp(0.0, 0.9999) as f32,
-        repeat: if repeats == 0 {
-            0
-        } else {
-            (repeat_idx + 1).min(repeats)
-        },
+        repeat: (repeat_idx + 1).min(repeats),
         repeats,
     }
 }
@@ -433,7 +429,7 @@ fn position_in(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Bar, Meter, Subdivision};
+    use crate::model::{Bar, Meter, Repeats, Subdivision};
     use std::sync::Arc;
 
     const SR: u32 = 48_000;
@@ -481,7 +477,7 @@ mod tests {
     #[test]
     fn a_bar_repeats_before_the_sequence_advances() {
         let mut first = Bar::new(Meter::new(4, 4), 120.0);
-        first.repeats = 2;
+        first.repeats = Repeats::from(2);
         let second = Bar::new(Meter::new(3, 4), 120.0);
         let mut r = Renderer::new(SR, project(vec![first, second]));
         r.play();
@@ -511,14 +507,14 @@ mod tests {
     #[test]
     fn lowering_repeats_while_playing_advances_at_the_bar_line() {
         let mut first = Bar::new(Meter::new(4, 4), 120.0);
-        first.repeats = 3;
+        first.repeats = Repeats::from(3);
         let second = Bar::new(Meter::new(3, 4), 120.0);
         let mut r = Renderer::new(SR, project(vec![first, second]));
         r.play();
         render_chunks(&mut r, 100_000);
 
         let mut shortened = Bar::new(Meter::new(4, 4), 120.0);
-        shortened.repeats = 1;
+        shortened.repeats = Repeats::ONE;
         r.set_project(
             project(vec![shortened, Bar::new(Meter::new(3, 4), 120.0)]),
             SequenceEdit::InPlace,
@@ -717,12 +713,12 @@ mod tests {
     fn repeat_changes_in_the_last_beat_decide_the_bar_line() {
         let next_bar_after = |before: u16, after: u16| {
             let mut first = Bar::new(Meter::new(4, 4), 120.0);
-            first.repeats = before;
+            first.repeats = Repeats::from(before);
             let second = Bar::new(Meter::new(3, 4), 120.0);
             let mut r = Renderer::new(SR, project(vec![first.clone(), second.clone()]));
             r.play();
             render_chunks(&mut r, 80_000);
-            first.repeats = after;
+            first.repeats = Repeats::from(after);
             r.set_project(project(vec![first, second]), SequenceEdit::InPlace);
             render_chunks(&mut r, 20_000);
             r.position_at(100_000).bar

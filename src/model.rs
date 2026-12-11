@@ -1,10 +1,10 @@
 use serde::{Deserialize, Serialize};
+use std::num::NonZeroU8;
 use std::path::{Path, PathBuf};
 
 pub const MIN_BPM: f64 = 20.0;
 pub const MAX_BPM: f64 = 300.0;
 pub const MAX_BEATS: u8 = 16;
-pub const MAX_REPEATS: u16 = 99;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Meter {
@@ -100,12 +100,51 @@ impl Subdivision {
     }
 }
 
-fn default_repeats() -> u16 {
-    1
+/// How many times a bar plays before the sequence advances, 1 to `MAX`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "u16", into = "u16")]
+pub struct Repeats(NonZeroU8);
+
+impl Repeats {
+    pub const ONE: Self = Self(NonZeroU8::MIN);
+    pub const MAX: u8 = 99;
+
+    pub fn count(self) -> u32 {
+        u32::from(self.0.get())
+    }
+
+    /// The count `steps` away, kept within 1 to `MAX`.
+    pub fn step(self, steps: i32) -> Self {
+        Self::clamped(i32::from(self.0.get()) + steps)
+    }
+
+    fn is_one(&self) -> bool {
+        *self == Self::ONE
+    }
+
+    fn clamped(count: i32) -> Self {
+        let count = count.clamp(1, i32::from(Self::MAX)) as u8;
+        Self(NonZeroU8::new(count).unwrap_or(NonZeroU8::MIN))
+    }
 }
 
-fn repeats_are_one(repeats: &u16) -> bool {
-    *repeats == 1
+impl Default for Repeats {
+    fn default() -> Self {
+        Self::ONE
+    }
+}
+
+/// Clamps, so a session file with a count out of range still loads.
+impl From<u16> for Repeats {
+    fn from(count: u16) -> Self {
+        Self::clamped(i32::from(count))
+    }
+}
+
+impl From<Repeats> for u16 {
+    fn from(repeats: Repeats) -> Self {
+        u16::from(repeats.0.get())
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -113,9 +152,8 @@ pub struct Bar {
     pub meter: Meter,
     pub bpm: f64,
     pub accents: Vec<Accent>,
-    /// How many times this bar plays before the sequence advances.
-    #[serde(default = "default_repeats", skip_serializing_if = "repeats_are_one")]
-    pub repeats: u16,
+    #[serde(default, skip_serializing_if = "Repeats::is_one")]
+    pub repeats: Repeats,
 }
 
 impl Bar {
@@ -124,7 +162,7 @@ impl Bar {
             meter,
             bpm,
             accents: Vec::new(),
-            repeats: 1,
+            repeats: Repeats::ONE,
         };
         bar.sanitize();
         bar
@@ -136,7 +174,6 @@ impl Bar {
         }
 
         self.bpm = self.bpm.clamp(MIN_BPM, MAX_BPM);
-        self.repeats = self.repeats.clamp(1, MAX_REPEATS);
         self.set_meter(self.meter);
     }
 
@@ -383,21 +420,22 @@ mod tests {
 
     #[test]
     fn repeats_default_to_one_and_clamp() {
-        let old: Bar = serde_json::from_str(
-            r#"{"meter":{"beats":4,"unit":4},"bpm":120,"accents":["Strong","Normal","Normal","Normal"]}"#,
-        )
-        .unwrap();
-        assert_eq!(old.repeats, 1);
+        let loaded_repeats = |repeats_field: &str| {
+            serde_json::from_str::<Bar>(&format!(
+                r#"{{"meter":{{"beats":4,"unit":4}},"bpm":120,"accents":["Strong","Normal","Normal","Normal"]{repeats_field}}}"#
+            ))
+            .unwrap()
+            .repeats
+        };
+        assert_eq!(loaded_repeats(""), Repeats::ONE);
+        assert_eq!(loaded_repeats(r#","repeats":0"#), Repeats::ONE);
+        assert_eq!(loaded_repeats(r#","repeats":65535"#).count(), 99);
+        assert_eq!(Repeats::ONE.step(-3), Repeats::ONE);
+        assert_eq!(Repeats::ONE.step(200).count(), 99);
 
         let mut bar = Bar::new(Meter::new(4, 4), 120.0);
-        bar.repeats = 0;
-        bar.sanitize();
-        assert_eq!(bar.repeats, 1);
-        bar.repeats = u16::MAX;
-        bar.sanitize();
-        assert_eq!(bar.repeats, MAX_REPEATS);
-
-        bar.repeats = 4;
+        assert!(serde_json::to_value(&bar).unwrap().get("repeats").is_none());
+        bar.repeats = Repeats::from(4);
         let value = serde_json::to_value(&bar).unwrap();
         assert_eq!(value["repeats"], 4);
     }

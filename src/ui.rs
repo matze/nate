@@ -1,8 +1,6 @@
 use crate::audio::{Audio, Command, DeviceOption};
 use crate::engine::{Position, SequenceEdit};
-use crate::model::{
-    Accent, Bar, MAX_BEATS, MAX_BPM, MAX_REPEATS, MIN_BPM, Meter, Paths, Project, Subdivision,
-};
+use crate::model::{Accent, Bar, MAX_BEATS, MAX_BPM, MIN_BPM, Meter, Paths, Project, Subdivision};
 use eframe::egui;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -53,7 +51,7 @@ const REPEAT_ROW_HEIGHT: f32 = 40.0;
 /// BPM step for Shift with the arrow keys and the wheel.
 const COARSE_BPM_STEP: f64 = 5.0;
 /// Repeat-count step for Shift with the wheel.
-const COARSE_REPEAT_STEP: u16 = 5;
+const COARSE_REPEAT_STEP: i32 = 5;
 /// Distance of the nudge arrows' centre from the right edge of the value band.
 const ARROW_INSET: f32 = 9.0;
 const ARROW_HIT_WIDTH: f32 = 20.0;
@@ -798,10 +796,9 @@ impl NateApp {
             (BarZone::Repeat, _) => {
                 let step = match step_size {
                     StepSize::Fine => 1,
-                    StepSize::Coarse => i32::from(COARSE_REPEAT_STEP),
+                    StepSize::Coarse => COARSE_REPEAT_STEP,
                 };
-                bar.repeats =
-                    (i32::from(bar.repeats) + steps * step).clamp(1, i32::from(MAX_REPEATS)) as u16;
+                bar.repeats = bar.repeats.step(steps * step);
             }
             (BarZone::Dots, _) => return,
         }
@@ -1259,11 +1256,11 @@ fn bar_cell(
             }
         }
 
-        let repeats = bar.repeats.max(1);
+        let repeats = bar.repeats.count();
         let label = if playing && repeats > 1 {
             format!(
                 "{}/{}",
-                current_repeat.unwrap_or(1).clamp(1, u32::from(repeats)),
+                current_repeat.unwrap_or(1).clamp(1, repeats),
                 repeats
             )
         } else if repeats > 1 {
