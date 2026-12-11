@@ -52,7 +52,7 @@ const DOT_BAND_REACH: f32 = 15.0;
 const REPEAT_ROW_HEIGHT: f32 = 40.0;
 /// BPM step for Shift with the arrow keys and the wheel.
 const COARSE_BPM_STEP: f64 = 5.0;
-/// Repeat-count step for Shift with the wheel and keyboard.
+/// Repeat-count step for Shift with the wheel.
 const COARSE_REPEAT_STEP: u16 = 5;
 /// Distance of the nudge arrows' centre from the right edge of the value band.
 const ARROW_INSET: f32 = 9.0;
@@ -769,7 +769,8 @@ impl NateApp {
         hover
     }
 
-    /// Changes the meter or tempo of one bar by `steps` and selects it.
+    /// Changes the meter, tempo or repeat count of one bar by `steps` and
+    /// selects it.
     fn nudge_bar(&mut self, index: usize, zone: BarZone, steps: i32, step_size: StepSize) {
         let bar = &mut self.project.bars[index];
         match (zone, step_size) {
@@ -1024,8 +1025,9 @@ enum BarAction {
     Delete,
 }
 
-/// The areas of a bar card. The wheel and the nudge arrows change the meter
-/// or the tempo; clicks in the dot row cycle accents.
+/// The areas of a bar card. The wheel changes the meter, the tempo or the
+/// repeat count, the nudge arrows the meter or the tempo; clicks in the dot
+/// row cycle accents.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BarZone {
     Meter,
