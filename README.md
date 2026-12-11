@@ -8,14 +8,14 @@ Clicks are timed by the audio clock and play directly through ALSA.
 
 In the screenshot:
 
-- Bar 4 is playing, outlined in gold, with its current beat circled. Bar 5,
-  outlined in green, plays next.
+- Bar 4 is playing its third and last pass, outlined in gold, with its current
+  beat circled. Bar 5, outlined in green, plays next.
 - Bars 7 and 8 are selected (lighter fill); the toolbar edits them.
-- The pointer is on bar 2's tempo, which shows the up/down arrows and explains
-  them in the hint line above the shortcuts.
+- The pointer is on bar 2's tempo, which shows the up/down arrows. The status
+  bar at the bottom lists what the wheel and clicks do there.
 - The dots under each bar are its accents: gold strong, grey normal, hollow
-  muted.
-- The subdivision is set to 8ths, and the status row shows where playback is.
+  muted. Below them is the repeat count, in gold when the bar repeats.
+- The subdivision is set to 8ths.
 
 ## Build
 
