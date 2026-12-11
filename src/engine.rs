@@ -177,9 +177,8 @@ impl Renderer {
         if last_beat >= beats as f64 {
             // The new meter ends this bar before the current position, so the
             // next bar starts now.
+            self.end_bar();
             self.bar_start = self.frame;
-            self.beat_idx = 0;
-            self.sub_idx = 0;
             self.next_event = self.frame;
             return;
         }
@@ -571,6 +570,24 @@ mod tests {
                 0, 24_000, 48_000, 72_000, 96_000, 120_000, 144_000, 168_000, 192_000, 216_000
             ]
         );
+    }
+
+    #[test]
+    fn meter_shrink_past_the_position_starts_the_next_bar() {
+        let bars = vec![
+            Bar::new(Meter::new(4, 4), 120.0),
+            Bar::new(Meter::new(3, 4), 60.0),
+        ];
+        let mut r = Renderer::new(SR, project(bars));
+        r.play();
+        render_chunks(&mut r, 50_000);
+        r.set_project(project(vec![
+            Bar::new(Meter::new(2, 4), 120.0),
+            Bar::new(Meter::new(3, 4), 60.0),
+        ]));
+        render_chunks(&mut r, 1_000);
+        assert_eq!(r.events.last(), Some(&(50_000, ClickClass::Strong)));
+        assert_eq!(r.position_at(50_500).bar, Some(1));
     }
 
     #[test]
