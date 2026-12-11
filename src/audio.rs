@@ -1,4 +1,4 @@
-use crate::engine::{Position, Renderer};
+use crate::engine::{Position, Renderer, SequenceEdit};
 use crate::model::Project;
 use alsa::pcm::{Access, Format, HwParams, IoFormat, PCM};
 use alsa::{Direction, ValueOr};
@@ -16,7 +16,7 @@ const BUFFER: i64 = 1024;
 pub enum Command {
     Play,
     Stop,
-    Update(Arc<Project>),
+    Update(Arc<Project>, SequenceEdit),
 }
 
 #[derive(Clone, Debug)]
@@ -303,7 +303,7 @@ fn play<S: Sample>(
             match rx.try_recv() {
                 Ok(Command::Play) => renderer.play(),
                 Ok(Command::Stop) => renderer.stop(),
-                Ok(Command::Update(project)) => renderer.set_project(project),
+                Ok(Command::Update(project, edit)) => renderer.set_project(project, edit),
                 Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => break,
             }
         }

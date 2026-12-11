@@ -1,5 +1,5 @@
 use crate::audio::{Audio, Command, DeviceOption};
-use crate::engine::Position;
+use crate::engine::{Position, SequenceEdit};
 use crate::model::{
     Accent, Bar, MAX_BEATS, MAX_BPM, MAX_REPEATS, MIN_BPM, Meter, Paths, Project, Subdivision,
 };
@@ -224,10 +224,12 @@ impl NateApp {
         (a, b)
     }
 
-    fn touch(&mut self) {
+    /// Marks the project for saving and sends it to the audio thread. `edit`
+    /// says how the bars moved, so playback stays on the same bar.
+    fn touch(&mut self, edit: SequenceEdit) {
         self.dirty_since = Some(Instant::now());
         self.audio
-            .send(Command::Update(Arc::new(self.project.clone())));
+            .send(Command::Update(Arc::new(self.project.clone()), edit));
     }
 
     fn save(&mut self) {
@@ -267,7 +269,7 @@ impl NateApp {
         for bar in &mut self.project.bars[lo..=hi] {
             bar.bpm = bpm;
         }
-        self.touch();
+        self.touch(SequenceEdit::InPlace);
     }
 
     fn set_meter(&mut self, meter: Meter) {
@@ -275,7 +277,7 @@ impl NateApp {
         for bar in &mut self.project.bars[lo..=hi] {
             bar.set_meter(meter);
         }
-        self.touch();
+        self.touch(SequenceEdit::InPlace);
     }
 
     fn add_bar(&mut self) {
@@ -284,7 +286,7 @@ impl NateApp {
         self.project.bars.insert(at, source);
         self.selected = at;
         self.anchor = at;
-        self.touch();
+        self.touch(SequenceEdit::Inserted(at));
     }
 
     fn append_bar(&mut self) {
@@ -292,7 +294,7 @@ impl NateApp {
         self.project.bars.push(source);
         self.selected = self.project.bars.len() - 1;
         self.anchor = self.selected;
-        self.touch();
+        self.touch(SequenceEdit::Inserted(self.selected));
     }
 
     fn remove_bars(&mut self) {
@@ -304,7 +306,7 @@ impl NateApp {
         let index = lo.min(self.project.bars.len() - 1);
         self.selected = index;
         self.anchor = index;
-        self.touch();
+        self.touch(SequenceEdit::Removed(lo..hi + 1));
     }
 
     fn tap(&mut self) {
@@ -517,7 +519,7 @@ impl NateApp {
         }
         if let Some(subdivision) = subdivision_change {
             self.project.subdivision = subdivision;
-            self.touch();
+            self.touch(SequenceEdit::InPlace);
         }
         if let Some(device) = device_change {
             self.set_device(device);
@@ -545,7 +547,7 @@ impl NateApp {
         if self.want_playing {
             self.audio.send(Command::Play);
         }
-        self.touch();
+        self.touch(SequenceEdit::InPlace);
     }
 
     /// Shows the bars and returns what the pointer is over.
@@ -723,7 +725,7 @@ impl NateApp {
             *accent = accent.cycle();
             self.selected = bar;
             self.anchor = bar;
-            self.touch();
+            self.touch(SequenceEdit::InPlace);
         }
         if let Some((index, zone, steps)) = wheel_edit {
             let sign = steps.signum();
@@ -804,7 +806,7 @@ impl NateApp {
         }
 
         self.select(index, false);
-        self.touch();
+        self.touch(SequenceEdit::InPlace);
     }
 
     fn insert_bar_after(&mut self, index: usize) {
@@ -813,7 +815,7 @@ impl NateApp {
         self.project.bars.insert(index + 1, source);
         self.selected = index + 1;
         self.anchor = self.selected;
-        self.touch();
+        self.touch(SequenceEdit::Inserted(self.selected));
     }
 
     fn bar_editor(&mut self, ctx: &egui::Context) {
@@ -896,7 +898,7 @@ impl NateApp {
             });
 
         if changed {
-            self.touch();
+            self.touch(SequenceEdit::InPlace);
         }
         if !open {
             self.editing_bar = None;

@@ -1,4 +1,5 @@
 use crate::model::{Accent, Project};
+use std::ops::Range;
 use std::sync::Arc;
 
 const CLICK_SECS: f32 = 0.045;
@@ -25,6 +26,30 @@ impl Position {
             phase: 0.0,
             repeat: 0,
             repeats: 0,
+        }
+    }
+}
+
+/// How an edit moved the bars, so playback stays on the bar it was playing.
+#[derive(Clone, Debug)]
+pub enum SequenceEdit {
+    /// No bar moved.
+    InPlace,
+    /// A bar was inserted at this index.
+    Inserted(usize),
+    /// The bars in this range were removed.
+    Removed(Range<usize>),
+}
+
+impl SequenceEdit {
+    /// The index `bar` has after the edit. A removed bar maps to the bar that
+    /// took its place.
+    fn remap(&self, bar: usize) -> usize {
+        match self {
+            Self::Inserted(at) if bar >= *at => bar + 1,
+            Self::Removed(range) if bar >= range.end => bar - range.len(),
+            Self::Removed(range) if range.contains(&bar) => range.start,
+            _ => bar,
         }
     }
 }
@@ -141,10 +166,16 @@ impl Renderer {
         self.frame
     }
 
-    pub fn set_project(&mut self, project: Arc<Project>) {
+    pub fn set_project(&mut self, project: Arc<Project>, edit: SequenceEdit) {
         let old_beat_len = self.beat_len;
         let old_div = self.project.subdivision.divisions();
         self.project = project;
+        self.bar_idx = edit.remap(self.bar_idx);
+
+        if let Some(prev) = &mut self.prev_bar {
+            prev.idx = edit.remap(prev.idx);
+        }
+
         if self.playing {
             self.apply_live(old_beat_len, old_div);
         } else {
@@ -156,7 +187,8 @@ impl Renderer {
     /// is re-anchored on the last click that played in the old grid, so the
     /// remaining time in the current beat follows the new tempo.
     fn apply_live(&mut self, old_beat_len: f64, old_div: u32) {
-        self.bar_idx = self.bar_idx.min(self.project.bars.len() - 1);
+        // Removing the playing bar and all after it continues with the first.
+        self.bar_idx %= self.project.bars.len();
         self.beat_len = self.sample_rate as f64 * 60.0 / self.bar().bpm;
         let beats = self.beats();
         let repeats = u32::from(self.bar().repeats.max(1));
@@ -475,7 +507,10 @@ mod tests {
 
         let mut shortened = Bar::new(Meter::new(4, 4), 120.0);
         shortened.repeats = 1;
-        r.set_project(project(vec![shortened, Bar::new(Meter::new(3, 4), 120.0)]));
+        r.set_project(
+            project(vec![shortened, Bar::new(Meter::new(3, 4), 120.0)]),
+            SequenceEdit::InPlace,
+        );
         let current = r.position_at(100_000);
         assert_eq!((current.repeat, current.repeats), (1, 1));
 
@@ -543,7 +578,10 @@ mod tests {
         let mut r = Renderer::new(SR, project(vec![Bar::new(Meter::new(4, 4), 120.0)]));
         r.play();
         render_chunks(&mut r, 30_000);
-        r.set_project(project(vec![Bar::new(Meter::new(4, 4), 240.0)]));
+        r.set_project(
+            project(vec![Bar::new(Meter::new(4, 4), 240.0)]),
+            SequenceEdit::InPlace,
+        );
         let pos = r.position_at(30_000);
         assert_eq!((pos.bar, pos.beat), (Some(0), 1));
         assert!((pos.phase - 0.5).abs() < 1e-4, "phase {}", pos.phase);
@@ -562,7 +600,10 @@ mod tests {
         let mut r = Renderer::new(SR, project(vec![Bar::new(Meter::new(4, 4), 120.0)]));
         r.play();
         render_chunks(&mut r, 30_000);
-        r.set_project(project(vec![Bar::new(Meter::new(2, 4), 120.0)]));
+        r.set_project(
+            project(vec![Bar::new(Meter::new(2, 4), 120.0)]),
+            SequenceEdit::InPlace,
+        );
         render_chunks(&mut r, 200_000);
         assert_eq!(
             events(&r),
@@ -581,10 +622,13 @@ mod tests {
         let mut r = Renderer::new(SR, project(bars));
         r.play();
         render_chunks(&mut r, 50_000);
-        r.set_project(project(vec![
-            Bar::new(Meter::new(2, 4), 120.0),
-            Bar::new(Meter::new(3, 4), 60.0),
-        ]));
+        r.set_project(
+            project(vec![
+                Bar::new(Meter::new(2, 4), 120.0),
+                Bar::new(Meter::new(3, 4), 60.0),
+            ]),
+            SequenceEdit::InPlace,
+        );
         render_chunks(&mut r, 1_000);
         assert_eq!(r.events.last(), Some(&(50_000, ClickClass::Strong)));
         assert_eq!(r.position_at(50_500).bar, Some(1));
@@ -595,7 +639,10 @@ mod tests {
         let mut r = Renderer::new(SR, project(vec![Bar::new(Meter::new(4, 4), 120.0)]));
         r.play();
         render_chunks(&mut r, 30_000);
-        r.set_project(project(vec![Bar::new(Meter::new(6, 4), 120.0)]));
+        r.set_project(
+            project(vec![Bar::new(Meter::new(6, 4), 120.0)]),
+            SequenceEdit::InPlace,
+        );
         render_chunks(&mut r, 70_000);
         let pos = r.position_at(100_000);
         assert_eq!((pos.bar, pos.beat), (Some(0), 4));
@@ -610,7 +657,7 @@ mod tests {
         render_chunks(&mut r, 30_000);
         let mut eighth = (*project(vec![Bar::new(Meter::new(4, 4), 120.0)])).clone();
         eighth.subdivision = Subdivision::Eighth;
-        r.set_project(Arc::new(eighth));
+        r.set_project(Arc::new(eighth), SequenceEdit::InPlace);
         render_chunks(&mut r, 70_000);
         assert_eq!(
             events(&r),
@@ -623,7 +670,10 @@ mod tests {
         let mut r = Renderer::new(SR, project(vec![Bar::new(Meter::new(4, 4), 120.0)]));
         r.play();
         render_chunks(&mut r, 80_000);
-        r.set_project(project(vec![Bar::new(Meter::new(4, 4), 240.0)]));
+        r.set_project(
+            project(vec![Bar::new(Meter::new(4, 4), 240.0)]),
+            SequenceEdit::InPlace,
+        );
         render_chunks(&mut r, 30_000);
         assert_eq!(
             events(&r),
@@ -641,12 +691,43 @@ mod tests {
             r.play();
             render_chunks(&mut r, 80_000);
             first.repeats = after;
-            r.set_project(project(vec![first, second]));
+            r.set_project(project(vec![first, second]), SequenceEdit::InPlace);
             render_chunks(&mut r, 20_000);
             r.position_at(100_000).bar
         };
         assert_eq!(next_bar_after(2, 1), Some(1));
         assert_eq!(next_bar_after(1, 2), Some(0));
+    }
+
+    #[test]
+    fn sequence_edits_keep_the_playing_bar() {
+        let bars = || {
+            vec![
+                Bar::new(Meter::new(4, 4), 120.0),
+                Bar::new(Meter::new(3, 4), 90.0),
+                Bar::new(Meter::new(2, 4), 60.0),
+            ]
+        };
+        let playing_bar_after = |edit: SequenceEdit| {
+            let mut edited = bars();
+
+            match &edit {
+                SequenceEdit::Inserted(at) => edited.insert(*at, edited[0].clone()),
+                SequenceEdit::Removed(range) => drop(edited.drain(range.clone())),
+                SequenceEdit::InPlace => {}
+            }
+
+            let mut r = Renderer::new(SR, project(bars()));
+            r.play();
+            render_chunks(&mut r, 230_000);
+            r.set_project(project(edited), edit);
+            r.position_at(230_000).bar
+        };
+        assert_eq!(playing_bar_after(SequenceEdit::Inserted(1)), Some(3));
+        assert_eq!(playing_bar_after(SequenceEdit::Inserted(3)), Some(2));
+        assert_eq!(playing_bar_after(SequenceEdit::Removed(0..1)), Some(1));
+        assert_eq!(playing_bar_after(SequenceEdit::Removed(1..2)), Some(1));
+        assert_eq!(playing_bar_after(SequenceEdit::Removed(2..3)), Some(0));
     }
 
     #[test]
